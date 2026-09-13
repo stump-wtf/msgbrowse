@@ -30,8 +30,7 @@ read-only, and the only internet egress is to the OpenAI-compatible LLM endpoint
 **Homebrew — CLI** (preferred; builds from source, so no Gatekeeper quarantine):
 
 ```sh
-brew tap stump-wtf/tap
-brew install msgbrowse
+brew install stump-wtf/tap/msgbrowse
 ```
 
 **Homebrew — desktop app** (macOS 11+): the native `.app` — same embedded server
@@ -39,8 +38,13 @@ as `msgbrowse serve`, plus bundled exporters, so a fresh Mac with no Homebrew
 Python can export and import offline:
 
 ```sh
-brew install --cask msgbrowse-desktop
+brew install --cask stump-wtf/tap/msgbrowse-desktop
 ```
+
+Install by the fully qualified name: since Homebrew 6.0.0, non-official taps
+require explicit trust, so `brew tap stump-wtf/tap` followed by a short
+`brew install msgbrowse` is refused. The qualified name trusts only that one
+formula (or cask) and is a single command.
 
 The formula and the cask are **different artifacts of the same project** —
 installing one does not get you the other. `msgbrowse` builds the CLI from
