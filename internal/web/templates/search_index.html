@@ -13,8 +13,7 @@
      costs are unrelated; reading them interleaved is what the old combined
      Status tab produced.
 
-     search_index_content is the boosted-swap unit (SPEC-0008 REQ-0008-006):
-     <title> keeps history entries titled and the define owns
+     search_index_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits swap_title in front, #79), and the define owns
      <main id="main-content"> so partial responses carry no shell.
      hx-history="false": the Build / Reset forms carry a live per-session setup
      token (the privileged-POST gate), which must not be snapshotted into
@@ -22,7 +21,7 @@
 
      @joestump-agent 08/20/2026 - Split out of status.html, which had stacked
      this card and the journal build card on one grab-bag tab (#368). */}}
-{{define "search_index_content"}}<title>{{.Title}}</title>
+{{define "search_index_content"}}
     <main id="main-content" class="flex-1" tabindex="0" hx-history="false">
   <div class="px-6 lg:px-8 py-8 max-w-4xl stack-gap-5">
     <h1 class="screen-h1">Settings</h1>

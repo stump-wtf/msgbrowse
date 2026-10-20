@@ -69,10 +69,12 @@ type searchData struct {
 	Hits                []searchResult
 	Ran                 bool // a query was actually executed
 	Count               int
-	// Capped is true when the result list hit its mode's cap, so the count is
-	// a floor, not a total — the results meta line renders "N+ results …
-	// showing first N" (audit F37, 2026-09-05).
-	Capped bool
+	// Truncated is true when more matches existed beyond the mode's cap, so
+	// the count is a floor, not a total — the results meta line renders
+	// "N+ results … showing first N" (audit F37; #79: the store's limit+1
+	// probe replaced the old "len == cap" guess, so an exactly-full page no
+	// longer reads as truncated).
+	Truncated bool
 	// SemanticAvailable is true when an indexer is wired AND an embed model is
 	// configured, so the semantic/hybrid modes can actually run. When false and
 	// the user selected one, the results area explains how to enable it instead
@@ -314,28 +316,27 @@ func (s *Server) runSearch(ctx context.Context, form searchForm, opts store.Sear
 		}
 		data.Hits = hits
 	case searchModeHybrid:
-		kw, err := s.store.SearchMessages(ctx, withLimit(opts, searchLimit))
+		kw, kwTruncated, err := s.store.SearchMessages(ctx, withLimit(opts, searchLimit))
 		if err != nil {
 			return err
 		}
 		if !data.SemanticAvailable {
 			data.Hits = keywordResults(kw) // degrade to keyword-only
-			data.Capped = len(kw) == searchLimit
+			data.Truncated = kwTruncated
 			break
 		}
 		sem, err := s.scoredFor(ctx, form.Q, opts)
 		if err != nil {
 			return err
 		}
-		data.Hits = fuseSearchResults(kw, sem, searchLimit)
-		data.Capped = len(data.Hits) == searchLimit
+		data.Hits, data.Truncated = fuseSearchResults(kw, sem, searchLimit)
 	default: // keyword
-		hits, err := s.store.SearchMessages(ctx, opts)
+		hits, truncated, err := s.store.SearchMessages(ctx, opts)
 		if err != nil {
 			return err
 		}
 		data.Hits = keywordResults(hits)
-		data.Capped = len(hits) >= keywordSearchLimit(opts)
+		data.Truncated = truncated
 	}
 	data.Count = len(data.Hits)
 	return nil
@@ -431,8 +432,10 @@ func scoredResult(m store.ScoredMessage) searchResult {
 // fuseSearchResults blends keyword and semantic hits by reciprocal-rank fusion
 // (the same k0=60 scheme MCP's fuseResults uses), deduping by message id so a
 // hit found by both halves ranks higher. The result is the union, best-first,
-// capped at limit — an exact-term match and a meaning match both surface.
-func fuseSearchResults(kw []store.SearchHit, sem []store.ScoredMessage, limit int) []searchResult {
+// capped at limit — an exact-term match and a meaning match both surface. The
+// bool reports whether the deduped union exceeded that cap (#79: an exactly-
+// limit-sized union is a complete result set, not a truncated one).
+func fuseSearchResults(kw []store.SearchHit, sem []store.ScoredMessage, limit int) ([]searchResult, bool) {
 	const k0 = 60.0
 	type agg struct {
 		res   searchResult
@@ -468,10 +471,11 @@ func fuseSearchResults(kw []store.SearchHit, sem []store.ScoredMessage, limit in
 		a.res.Score = round4(a.score)
 		out = append(out, a.res)
 	}
-	if len(out) > limit {
+	truncated := len(aggs) > limit
+	if truncated {
 		out = out[:limit]
 	}
-	return out
+	return out, truncated
 }
 
 // round4 rounds a score to 4 decimals for the display chip. Four (not two)
@@ -495,14 +499,4 @@ func stripSnippetMarks(body string) string {
 // formatElapsed renders a query duration like the brief's "0.04s".
 func formatElapsed(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', 2, 64) + "s"
-}
-
-// keywordSearchLimit mirrors the store's keyword clamp (store.search: unset or
-// out-of-range limits collapse to 50) so the web layer can tell "exactly N
-// matches" from "capped at N" without a second count query (audit F37).
-func keywordSearchLimit(opts store.SearchOptions) int {
-	if opts.Limit <= 0 || opts.Limit > 200 {
-		return 50
-	}
-	return opts.Limit
 }

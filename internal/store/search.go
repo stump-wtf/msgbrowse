@@ -51,12 +51,15 @@ type SearchHit struct {
 }
 
 // SearchMessages runs an FTS5 keyword search with optional filters, ranked by
-// bm25 relevance. It returns at most opts.Limit hits (default 50, capped 200).
+// bm25 relevance. It returns at most opts.Limit hits (default 50, capped 200)
+// and reports whether more matches existed beyond that cap (truncated), so
+// callers can tell "exactly Limit matches" from "capped at Limit" without a
+// second count query (issue #79): the query fetches Limit+1 rows and trims.
 // An empty or all-whitespace query returns no hits and no error.
-func (s *Store) SearchMessages(ctx context.Context, opts SearchOptions) ([]SearchHit, error) {
+func (s *Store) SearchMessages(ctx context.Context, opts SearchOptions) ([]SearchHit, bool, error) {
 	match := buildFTSQuery(opts.Query)
 	if match == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	limit := opts.Limit
 	if limit <= 0 || limit > 200 {
@@ -106,11 +109,11 @@ SELECT m.id, m.hash, m.conversation_id, c.name, m.source, m.sender, m.is_system,
  WHERE ` + strings.Join(where, "\n   AND ") + `
  ORDER BY rank
  LIMIT ?`
-	args = append(args, limit)
+	args = append(args, limit+1)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("search messages: %w", err)
+		return nil, false, fmt.Errorf("search messages: %w", err)
 	}
 	defer rows.Close()
 
@@ -123,7 +126,7 @@ SELECT m.id, m.hash, m.conversation_id, c.name, m.source, m.sender, m.is_system,
 		)
 		if err := rows.Scan(&h.MessageID, &h.Hash, &h.ConversationID, &h.ConversationName,
 			&h.Source, &h.Sender, &isSystem, &h.TS, &h.TSUnix, &h.Snippet, &hasAtt, &hasLink); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		h.IsSystem = isSystem == 1
 		h.IsOwner = h.Sender == signal.OwnerSender
@@ -131,7 +134,14 @@ SELECT m.id, m.hash, m.conversation_id, c.name, m.source, m.sender, m.is_system,
 		h.HasLink = hasLink == 1
 		hits = append(hits, h)
 	}
-	return hits, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	truncated := len(hits) > limit
+	if truncated {
+		hits = hits[:limit]
+	}
+	return hits, truncated, nil
 }
 
 // buildFTSQuery turns free-form user input into a safe FTS5 MATCH expression.

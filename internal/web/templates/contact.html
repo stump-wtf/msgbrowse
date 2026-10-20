@@ -1,13 +1,13 @@
 {{define "contact"}}{{template "page_start" .}}{{template "contact_content" .}}{{template "page_end" .}}{{end}}
 
-{{/* contact_content is the boosted-swap unit (SPEC-0008 REQ-0008-006): <title> +
+{{/* contact_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits swap_title in front, #79), paired with
      <main id="main-content"> only, so a partial response carries no shell. The
      per-person profile (redesign Phase 1): merged identity, a message-volume
      sparkline, derivable stat tiles, top reactions, and the AI-gathered facts
      grouped by category — each cited fact deep-links to its OWN source
      conversation. Fact text and identifiers are model/archive-derived and
      untrusted → printed through html/template auto-escaping. */}}
-{{define "contact_content"}}<title>{{.Title}}</title>
+{{define "contact_content"}}
     <main id="main-content" class="flex-1" tabindex="0">
   <div class="px-6 lg:px-10 py-10">
     <div class="screen-col">
@@ -19,6 +19,10 @@
             {{initials .C.DisplayName}}
             {{- if .PrimarySource}}<span class="presence-dot {{sourceSlug .PrimarySource}}" title="{{humanSource .PrimarySource}}"></span>{{end}}
           </span>
+          {{/* The monogram is aria-hidden, so on a merged contact (several
+             sources, only the primary dot colored) the primary source had no
+             text anywhere; single-source contacts already print it below (#79). */}}
+          {{- if and .PrimarySource (gt .C.SourceCount 1)}}<span class="sr-only">Primary source: {{humanSource .PrimarySource}}</span>{{end}}
           <div class="min-w-0 flex-1">
             <h1 class="conv-title">{{humanName .C.DisplayName}}</h1>
             <p class="link-card-sub">

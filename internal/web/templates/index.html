@@ -1,9 +1,8 @@
 {{define "index"}}{{template "page_start" .}}{{template "index_content" .}}{{template "page_end" .}}{{end}}
 
-{{/* index_content is the boosted-swap unit (SPEC-0008 REQ-0008-006): the
-     <title> rides along so htmx keeps history entries titled, and the define
+{{/* index_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits the history <title> via swap_title, #79), and the define
      owns <main id="main-content"> so partial responses carry no shell. */}}
-{{define "index_content"}}<title>{{.Title}}</title>
+{{define "index_content"}}
     <main id="main-content" class="flex-1" tabindex="0">
   {{/* The Overview (REQ-0006-007 home, consolidated per issue #1): a centered
        ~780px column on the base bg. Hero wordmark + tagline, then archive

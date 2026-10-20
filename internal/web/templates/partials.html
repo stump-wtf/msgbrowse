@@ -125,6 +125,15 @@
      content scroll container (#190). */}}
 {{end}}
 
+{{/* swap_title is the history-title half of a boosted partial: render() emits
+     it once in front of a *_content fragment, and renderPinToggle emits it
+     before conversation_content. It lives OUTSIDE the *_content defines so a
+     full document carries exactly one <title> — the one in <head> — instead
+     of the inert body-level duplicate (#79). The partial response bytes are
+     unchanged: <title> + <main id="main-content">, per SPEC-0008
+     REQ-0008-006. */}}
+{{define "swap_title"}}<title>{{.Title}}</title>{{end}}
+
 {{define "page_end"}}
   </div>
   {{/* Sidebar (REQ-0006-003): 320px, surface base-300 (#161a20). List only
@@ -244,11 +253,14 @@
                  initials in a per-conversation deterministic color. A presence
                  dot bottom-right is colored by source (REQ-0006-004). The whole
                  monogram is decorative (the name follows as text), so it is
-                 hidden from assistive tech. */}}
+                 hidden from assistive tech — which is also why the dot's
+                 title= alone never reached a screen reader; the source gets
+                 its own sr-only label instead (#79). */}}
             <span class="avatar-mono {{avatarColor .Conv.Name}}" aria-hidden="true">
               {{initials .Conv.Name}}
               <span class="presence-dot {{sourceSlug .Conv.Source}}" title="{{humanSource .Conv.Source}}"></span>
             </span>
+            <span class="sr-only">Source: {{humanSource .Conv.Source}}</span>
             {{/* min-w-0 lets both lines truncate instead of overflowing the row. */}}
             <span class="min-w-0 flex-1">
               <span class="flex items-baseline justify-between gap-2">

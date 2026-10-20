@@ -104,7 +104,7 @@ func TestConversationAtJump(t *testing.T) {
 	conv, _ := st.GetConversation(ctx, "Harper")
 
 	// Find a real message id in this conversation via search.
-	hits, err := st.SearchMessages(ctx, store.SearchOptions{Query: "lease", ConversationID: conv.ID})
+	hits, _, err := st.SearchMessages(ctx, store.SearchOptions{Query: "lease", ConversationID: conv.ID})
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("seed search failed: %v (%d hits)", err, len(hits))
 	}
@@ -143,7 +143,7 @@ func TestConversationAtWrongConversation(t *testing.T) {
 	group, _ := st.GetConversation(ctx, "Group Trip")
 
 	// A real message id from Harper.
-	hits, err := st.SearchMessages(ctx, store.SearchOptions{Query: "trip", ConversationID: harper.ID})
+	hits, _, err := st.SearchMessages(ctx, store.SearchOptions{Query: "trip", ConversationID: harper.ID})
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("seed search failed: %v (%d hits)", err, len(hits))
 	}
@@ -181,5 +181,31 @@ func TestSearchCappedCountReadsAsCap(t *testing.T) {
 	}
 	if contains(body, ">50 results<") {
 		t.Error("capped result count renders as a flat total")
+	}
+}
+
+// TestSearchExactCapCountReadsAsTotal (#79): a result set of exactly the cap
+// must read as a flat "50 results" — the old "len == cap" inference labelled
+// a complete page as "50+ results". The store's limit+1 probe separates the
+// two cases.
+func TestSearchExactCapCountReadsAsTotal(t *testing.T) {
+	srv, st, _ := newTestServer(t)
+	conv, _ := st.GetConversation(context.Background(), "Harper")
+	if conv == nil {
+		t.Fatal("fixture conversation missing")
+	}
+	for i := 0; i < 50; i++ {
+		if _, err := st.DB().Exec(`INSERT INTO messages(hash, conversation_id, source, ts, ts_unix, sender, body)
+			VALUES (?, ?, 'signal', '2022-03-02 12:00:00', 1646222400, 'Harper', 'quorumbatch tally')`,
+			fmt.Sprintf("hexact%d", i), conv.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := get(t, srv, "/search/results?q=quorumbatch").Body.String()
+	if !contains(body, "50 results") {
+		t.Errorf("exact-cap result count must read \"50 results\":\n%.300q", body)
+	}
+	if contains(body, "50+ results") || contains(body, "showing first") {
+		t.Error("exact-cap result count must not read as truncated")
 	}
 }

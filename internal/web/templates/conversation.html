@@ -1,9 +1,8 @@
 {{define "conversation"}}{{template "page_start" .}}{{template "conversation_content" .}}{{template "page_end" .}}{{end}}
 
-{{/* conversation_content is the boosted-swap unit (SPEC-0008 REQ-0008-006):
-     <title> keeps history entries titled; the define owns
+{{/* conversation_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits swap_title in front, #79); the define owns
      <main id="main-content"> so partial responses carry no shell. */}}
-{{define "conversation_content"}}<title>{{.Title}}</title>
+{{define "conversation_content"}}
     <main id="main-content" class="flex-1" tabindex="0">
   {{/* Conversation header (REQ-0006-006): avatar + name (22–26/700), inline
        phone/email identifier chips, then a meta line — N messages · date range —
@@ -21,6 +20,9 @@
         {{initials .Active.Name}}
         <span class="presence-dot {{sourceSlug .Active.Source}}" title="{{humanSource .Active.Source}}"></span>
       </span>
+      {{/* The monogram (and its presence dot) is aria-hidden, so the source it
+           colors for needs a text label to reach assistive tech (#79). */}}
+      <span class="sr-only">Source: {{humanSource .Active.Source}}</span>
       <div class="min-w-0 flex-1">
         {{/* The name links to the person's Contact + AI Facts profile when the
              conversation is linked to a contact (groups/unlinked have none). */}}

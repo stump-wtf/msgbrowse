@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func seedSearchCorpus(t *testing.T) *Store {
 
 func TestSearchMessagesBasic(t *testing.T) {
 	st := seedSearchCorpus(t)
-	hits, err := st.SearchMessages(context.Background(), SearchOptions{Query: "trip"})
+	hits, _, err := st.SearchMessages(context.Background(), SearchOptions{Query: "trip"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestSearchMessagesBasic(t *testing.T) {
 func TestSearchMessagesPrefix(t *testing.T) {
 	st := seedSearchCorpus(t)
 	// "lea" should prefix-match "lease" in two conversations.
-	hits, err := st.SearchMessages(context.Background(), SearchOptions{Query: "lea"})
+	hits, _, err := st.SearchMessages(context.Background(), SearchOptions{Query: "lea"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestSearchMessagesFilters(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hits, err := st.SearchMessages(ctx, tt.opts)
+			hits, _, err := st.SearchMessages(ctx, tt.opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +135,7 @@ func TestSearchInjectionSafe(t *testing.T) {
 	st := seedSearchCorpus(t)
 	ctx := context.Background()
 	for _, q := range []string{`"`, `lease OR`, `lease)`, `*`, `NEAR(`, `^foo`, `""`, `  `, `a"b`} {
-		if _, err := st.SearchMessages(ctx, SearchOptions{Query: q}); err != nil {
+		if _, _, err := st.SearchMessages(ctx, SearchOptions{Query: q}); err != nil {
 			t.Errorf("query %q returned error: %v", q, err)
 		}
 	}
@@ -142,7 +143,7 @@ func TestSearchInjectionSafe(t *testing.T) {
 
 func TestSearchEmptyQuery(t *testing.T) {
 	st := seedSearchCorpus(t)
-	hits, err := st.SearchMessages(context.Background(), SearchOptions{Query: "   "})
+	hits, _, err := st.SearchMessages(context.Background(), SearchOptions{Query: "   "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,4 +178,44 @@ func dayUnix(t *testing.T, date string) int64 {
 		t.Fatalf("parse %q: %v", date, err)
 	}
 	return parsed.UTC().Unix()
+}
+
+// TestSearchMessagesTruncatedBoundary (#79): the limit+1 probe must report
+// "exactly Limit matches" as complete and "Limit+1 matches" as truncated —
+// the old len==Limit guess conflated the two, mislabelling exact-cap result
+// sets as "N+ results".
+func TestSearchMessagesTruncatedBoundary(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	conv, err := st.UpsertConversation(ctx, source.Signal, "Boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			if _, err := st.DB().Exec(`INSERT INTO messages(hash, conversation_id, source, ts, ts_unix, sender, body)
+				VALUES (?, ?, 'signal', '2022-03-02 12:00:00', 1646222400, 'Boundary', 'quorum vote count')`,
+				fmt.Sprintf("hb%d-%d", n, i), conv); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const limit = 5
+	insert(limit)
+	hits, truncated, err := st.SearchMessages(ctx, SearchOptions{Query: "quorum", Limit: limit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != limit || truncated {
+		t.Errorf("exactly-limit matches: got %d hits truncated=%v, want %d complete", len(hits), truncated, limit)
+	}
+	insert(1)
+	hits, truncated, err = st.SearchMessages(ctx, SearchOptions{Query: "quorum", Limit: limit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != limit || !truncated {
+		t.Errorf("limit+1 matches: got %d hits truncated=%v, want %d truncated", len(hits), truncated, limit)
+	}
 }
