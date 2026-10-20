@@ -57,6 +57,15 @@ They coexist fine. Releases are ad-hoc signed pending a
 Developer ID, so the cask's `postflight` strips `com.apple.quarantine` for you —
 no manual `xattr` step, and the app's embedded exporters actually run.
 
+**Windows — desktop app**: the release matrix also publishes per-OS builds for
+the other platforms. On Windows, download `msgbrowse-desktop_windows_amd64.zip`
+from the GitHub Releases page and extract it. The binary is unsigned (code
+signing is deferred per [ADR-0017](docs/adr/0017-desktop-shell-wails.md)), so
+SmartScreen shows "Windows protected your PC" on first launch — choose
+**More info** → **Run anyway**. If the machine lacks the WebView2 Runtime, the
+app bootstraps it at first launch. (macOS gets a `.app`/`.dmg` and Linux a
+tarball from the same matrix; all desktop artifacts are unsigned in v1.)
+
 **`go install`** — needs Go 1.25+ and nothing else; the SQLite driver is pure Go
 (FTS5 built in), so there's no C toolchain and no build tag:
 

@@ -53,10 +53,12 @@
 # notarytool creds AC_API_KEY_ID / AC_API_KEY_ISSUER_ID / AC_API_KEY_P8. The
 # gated steps below activate automatically once those exist.
 #
-# Windows is deliberately skipped in this pass (the spec lists a Windows
-# runner; the .exe is optional per issue #102) — follow-up tracked in #119.
-# Adding it later is one more matrix leg: windows-latest, `wails build
-# -platform windows/amd64`, WebView2 bootstrapped by the wails runtime.
+# The Windows leg (#119) completes the SPEC-0010 matrix: windows-latest,
+# `wails build -platform windows/amd64`, WebView2 via wails' default
+# `-webview2 download` bootstrap. The .exe is unsigned (ADR-0017 defers code
+# signing), so README.md carries the SmartScreen caveat. The darwin job also
+# publishes a .dmg next to the ditto-zipped .app — SPEC-0010's release
+# scenario names both (follow-up from #120's review).
 
 name: Desktop
 
@@ -505,10 +507,27 @@ jobs:
       - name: Zip the .app bundle
         run: ditto -c -k --keepParent build/bin/msgbrowse.app msgbrowse-desktop_darwin_universal.zip
 
+      # SPEC-0010's release scenario names a .app AND a .dmg. hdiutil ships
+      # with macOS (no brew install), and the image carries the same ad-hoc
+      # signature as the zipped .app — signing/notarization stay deferred
+      # per ADR-0017. The /Applications symlink makes it a drag-to-install
+      # volume like any other Mac app.
+      - name: Create the .dmg
+        run: |
+          set -euo pipefail
+          DMG_ROOT="$(mktemp -d)"
+          ditto build/bin/msgbrowse.app "$DMG_ROOT/msgbrowse.app"
+          ln -s /Applications "$DMG_ROOT/Applications"
+          hdiutil create -volname msgbrowse -srcfolder "$DMG_ROOT" \
+            -ov -format UDZO msgbrowse-desktop_darwin_universal.dmg
+          rm -rf "$DMG_ROOT"
+
       - uses: actions/upload-artifact@v4
         with:
           name: msgbrowse-desktop_darwin_universal
-          path: cmd/msgbrowse-desktop/msgbrowse-desktop_darwin_universal.zip
+          path: |
+            cmd/msgbrowse-desktop/msgbrowse-desktop_darwin_universal.zip
+            cmd/msgbrowse-desktop/msgbrowse-desktop_darwin_universal.dmg
           retention-days: 30
           if-no-files-found: error
 
@@ -563,6 +582,74 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  windows:
+    name: Windows .exe (amd64)
+    runs-on: windows-latest
+    # Wails cannot cross-compile a webview shell (ADR-0017), so the .exe is
+    # built on a Windows runner. Nothing to install here: WebView2 is handled
+    # by wails' default `-webview2 download` bootstrap (see the build step),
+    # and windows-latest ships Git Bash and jq, which the steps below use.
+    defaults:
+      run:
+        # The runner's default PowerShell can't run the bash snippets below
+        # (parameter expansion, `[[ ]]`); bash is preinstalled via Git for
+        # Windows.
+        shell: bash
+        working-directory: cmd/msgbrowse-desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            cmd/msgbrowse-desktop/go.sum
+
+      - name: Install Wails CLI (pinned)
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Same stamping as the darwin/linux jobs — keep all three builds
+      # reporting the same version string.
+      - name: Stamp productVersion from tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION="0.0.0-dev+${GITHUB_SHA:0:7}"
+          fi
+          echo "stamping productVersion=$VERSION"
+          jq --arg v "$VERSION" '.info.productVersion = $v' wails.json > wails.json.stamped
+          mv wails.json.stamped wails.json
+
+      - name: Headless module tests (pure Go)
+        run: CGO_ENABLED=0 go test ./...
+
+      # -webview2 download is wails' default strategy, stated explicitly: it
+      # embeds the Evergreen bootstrapper so a machine without the WebView2
+      # Runtime installs it at first launch instead of failing.
+      - name: wails build (windows/amd64)
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="dev"
+          fi
+          COMMIT="${GITHUB_SHA:0:7}"
+          wails build -platform windows/amd64 -m -nosyncgomod -skipbindings -s -clean -webview2 download \
+            -ldflags "-s -w -X main.Version=$VERSION -X main.Commit=$COMMIT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msgbrowse-desktop_windows_amd64
+          path: cmd/msgbrowse-desktop/build/bin/msgbrowse.exe
+          retention-days: 30
+          if-no-files-found: error
+
   # Publish a real GitHub Release when a v* tag is pushed (issue #219).
   #
   # This release is what stump.wtf/homebrew-tap installs from, so its assets are
@@ -584,7 +671,7 @@ jobs:
   # can point at.
   release:
     name: Publish GitHub Release
-    needs: [darwin, linux]
+    needs: [darwin, linux, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # The workflow defaults to contents: read; publishing a release needs write.
@@ -615,9 +702,12 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp artifacts/msgbrowse-desktop_darwin_universal/msgbrowse-desktop_darwin_universal.zip dist/
+          cp artifacts/msgbrowse-desktop_darwin_universal/msgbrowse-desktop_darwin_universal.dmg dist/
           chmod +x artifacts/msgbrowse-desktop_linux_amd64/msgbrowse
           tar -czf dist/msgbrowse-desktop_linux_amd64.tar.gz \
             -C artifacts/msgbrowse-desktop_linux_amd64 msgbrowse
+          zip -j dist/msgbrowse-desktop_windows_amd64.zip \
+            artifacts/msgbrowse-desktop_windows_amd64/msgbrowse.exe
 
           # Deterministic source tarball — the same bytes every run for a tag,
           # so the Homebrew formula's sha256 is stable. Published as a release
@@ -650,7 +740,8 @@ jobs:
             brew install --cask stump-wtf/tap/msgbrowse-desktop
             ```
 
-            **macOS, by hand** — download `msgbrowse-desktop_darwin_universal.zip`, unzip, then:
+            **macOS, by hand** — download `msgbrowse-desktop_darwin_universal.zip` or
+            `msgbrowse-desktop_darwin_universal.dmg` (drag-to-install volume), then:
 
             ```
             xattr -dr com.apple.quarantine msgbrowse.app
@@ -667,3 +758,9 @@ jobs:
             ```
             sudo apt-get install libgtk-3-0 libwebkit2gtk-4.1-0
             ```
+
+            **Windows** — download `msgbrowse-desktop_windows_amd64.zip` and
+            extract. The binary is unsigned (code signing deferred, ADR-0017),
+            so SmartScreen shows "Windows protected your PC" on first launch:
+            choose "More info" → "Run anyway". If the WebView2 Runtime is
+            missing, the app bootstraps it at first launch.
