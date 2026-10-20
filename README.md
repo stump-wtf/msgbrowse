@@ -91,6 +91,24 @@ clicking? **Settings → Providers** in the web UI runs export + import per sour
 with one click. See the
 [first import guide](https://joestump.github.io/msgbrowse/docs/getting-started/first-import/).
 
+### Run it in Docker (optional)
+
+```sh
+cp .env.example .env   # set MSGBROWSE_ARCHIVE_HOST + your LLM endpoint, then:
+make up && make signal-import
+# open http://127.0.0.1:8787
+```
+
+The container is a **serve-and-search node for a Signal archive**, not the whole
+feature set: `docker-compose.yml` mounts one read-only `signal-export` archive,
+wires no iMessage or WhatsApp root, and the distroless image ships no image
+converter, so HEIC/TIFF attachments render as labeled placeholder tiles until
+they are transcoded somewhere that has one (`sips`, ImageMagick, or libheif).
+Exporting and transcoding stay on your machine; browsing, keyword search, the
+MCP server, and `embed` all work in the container. See the
+[installation guide](https://joestump.github.io/msgbrowse/docs/getting-started/installation/#what-the-container-does-and-does-not-do)
+for the full table and the trade-off record (ADR-0032).
+
 ## Commands
 
 | Command | What it does |

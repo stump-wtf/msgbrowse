@@ -52,7 +52,7 @@ Two things must be true for iMessage media to work: `imessage-exporter` needs **
 
 | Report | Meaning | Fix |
 | --- | --- | --- |
-| `no image converter found (sips / magick / convert / heif-convert)` | Apple HEIC/HEIF and TIFF attachments can't be transcoded to JPEG, so the gallery shows placeholders for them. | Install one converter — `sips` ships with macOS; elsewhere install ImageMagick (`magick`/`convert`) or libheif (`heif-convert`) — then run `msgbrowse media`. |
+| `no image converter found (sips / magick / convert / heif-convert)` | Apple HEIC/HEIF and TIFF attachments can't be transcoded to JPEG, so the gallery shows placeholders for them. | Install one converter — `sips` ships with macOS; elsewhere install ImageMagick (`magick`/`convert`) or libheif (`heif-convert`) — then run `msgbrowse media`. The Docker image can't have one (distroless: no shell, no package manager), so in the container path these stay placeholders (ADR-0032). |
 | `N convertible image(s) lack a cached derivative` | HEIC/TIFF files exist that haven't been transcoded yet. | Run `msgbrowse media`. |
 
 ### Embeddings
@@ -91,6 +91,8 @@ Work down this list:
    ```bash
    msgbrowse media
    ```
+
+   Running msgbrowse with Docker is the exception: the distroless image ships no converter and no way to install one, so HEIC/TIFF tiles stay placeholders in the container and the fix has to happen outside it (see [ADR-0032](/decisions/0032-container-capability-boundary)).
 
 3. **Archive moved after import.** Attachment paths are resolved against the archive roots at serve time. If you relocated the archive, update `archive_root` / `imessage_archive_root` to the new location.
 
