@@ -42,6 +42,15 @@
 #   that pipeline. It does not (#428 had already found that), so the copy it
 #   deleted was the only one that ever ran: the tap froze on v0.8.25 while
 #   v0.8.26-v0.8.39 were built and released.
+#
+# @joestump-agent 10/20/2026 - Pre-flight the mirror token before the push.
+#   The 09/28 header fix did not hold: v0.8.59 (run 18621) failed with the
+#   same "could not read Username" symptom, so the live failure is a dead
+#   or under-scoped GH_MIRROR_TOKEN, not header wrapping — and git's
+#   username-prompt fallback made both look identical. The push step now
+#   validates the token against api.github.com FIRST (401 = rotate the
+#   secret; no write access = fix the grant) and disables git's username
+#   prompt so a push-side failure fails fast with its real cause.
 
 name: Auto release
 
@@ -106,8 +115,43 @@ jobs:
           TAG: ${{ steps.version.outputs.next }}
         run: |
           set -euo pipefail
-          git -c "http.extraheader=Authorization: Basic $(printf 'x-access-token:%s' "$GH_MIRROR_TOKEN" | base64 -w0)" \
-            push "${GH_MIRROR_URL}" "${TAG}"
+          # Pre-flight the credential LOUDLY, before touching git: a dead
+          # token and a malformed header both surface as git's "could not
+          # read Username" prompt-fallback, which hides which one broke.
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "Authorization: token ${GH_MIRROR_TOKEN}" \
+            https://api.github.com/user)
+          [ "$code" = "200" ] || {
+            echo "::error::GH_MIRROR_TOKEN is dead: /user returned HTTP ${code}." \
+                 "Rotate the GH_MIRROR_TOKEN Actions secret (a GitHub PAT with" \
+                 "contents:write on stump-wtf/msgbrowse)."
+            exit 1
+          }
+          login=$(curl -s -H "Authorization: token ${GH_MIRROR_TOKEN}" \
+            https://api.github.com/user | jq -r .login)
+          perm=$(curl -s -H "Authorization: token ${GH_MIRROR_TOKEN}" \
+            "${GH_API}/collaborators/${login}/permission" \
+            | jq -r '.permission // .message // "unknown"')
+          case "${perm}" in
+            admin|write) ;;
+            *)
+              echo "::error::GH_MIRROR_TOKEN (user ${login}) cannot push to" \
+                   "stump-wtf/msgbrowse: permission '${perm}'. Grant" \
+                   "contents:write on the mirror repo, or fix its SSO" \
+                   "allow-list."
+              exit 1
+              ;;
+          esac
+          echo "mirror token OK (user ${login}, permission ${perm})"
+          if ! GIT_TERMINAL_PROMPT=0 git \
+              -c "http.extraheader=Authorization: Basic $(printf 'x-access-token:%s' "$GH_MIRROR_TOKEN" | base64 -w0)" \
+              push "${GH_MIRROR_URL}" "${TAG}"; then
+            echo "::error::git push to the GitHub mirror failed. The token" \
+                 "passed the API pre-flight above, so this is transport- or" \
+                 "header-level: check the base64 header build and any IP or" \
+                 "SSO allow-list on the token."
+            exit 1
+          fi
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
             -H "Authorization: token ${GH_MIRROR_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
