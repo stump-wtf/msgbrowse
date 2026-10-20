@@ -27,12 +27,21 @@ const ADRS_DEST = path.join(__dirname, '../../docs-generated/decisions');
 // for free.
 const ARTIFACT_GRAPH = getGraph();
 
-// Read baseUrl from docusaurus.config.ts
+// Read baseUrl from docusaurus.config.ts. The config defines it as a const
+// that the `baseUrl:` field references, so match the const definition first;
+// the inline-literal form is kept as a fallback for older configs.
+//
+// @joestump-agent 10/20/2026 - Fixed the baseUrl read. The old regex only
+// matched an inline literal, so it silently returned empty after the config
+// switched to a const, and every ADR/spec cross-reference the transforms emit
+// was published root-relative, 404ing under the /msgbrowse/ Pages base.
 const configPath = path.join(__dirname, '../docusaurus.config.ts');
 let BASE_URL = '';
 if (fs.existsSync(configPath)) {
   const configContent = fs.readFileSync(configPath, 'utf-8');
-  const baseUrlMatch = configContent.match(/baseUrl:\s*['"]([^'"]+)['"]/);
+  const baseUrlMatch =
+    configContent.match(/const BASE_URL = ['"]([^'"]+)['"]/) ||
+    configContent.match(/baseUrl:\s*['"]([^'"]+)['"]/);
   BASE_URL = baseUrlMatch ? baseUrlMatch[1].replace(/\/$/, '') : '';
 }
 
