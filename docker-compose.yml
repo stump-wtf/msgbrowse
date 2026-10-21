@@ -20,6 +20,13 @@
 # Security: archive bind-mounted READ-ONLY, app data in a named volume, UI
 # published to host LOOPBACK only, read-only root filesystem, all capabilities
 # dropped, no privilege escalation, non-root user.
+#
+# Scope: this stack SERVES one signal-export archive. It mounts no iMessage or
+# WhatsApp root (nothing sets MSGBROWSE_IMESSAGE_ARCHIVE_ROOT or
+# MSGBROWSE_WHATSAPP_ARCHIVE_ROOT), and the distroless runtime image ships no
+# image converter on PATH, so the HEIC/TIFF transcode pass is a no-op here and
+# those attachments render as placeholder tiles. Export and transcode with the
+# native CLI, or add a converter to a local image variant (ADR-0032).
 
 services:
   msgbrowse:

@@ -154,6 +154,39 @@ make embed         # compute embeddings for semantic search (optional)
 mounted read-only (`:ro`), app data lives in a named volume, and the UI is
 published to **host loopback only**.
 
+### What the container does (and does not) do
+
+The container is a **serve-and-search node for one Signal archive**, not the full
+msgbrowse feature set. The table is the honest version:
+
+| Capability | In the container | Native CLI / desktop |
+| --- | --- | --- |
+| Browsing, keyword search, MCP server | Yes | Yes |
+| `embed` / journal (needs your LLM endpoint) | Yes | Yes |
+| Signal archive (`signal-export`) | Yes: read-only bind mount at `/archive` | Yes |
+| iMessage / WhatsApp archives | No: no mount, no env var, no import target in `docker-compose.yml` | Yes |
+| HEIC/TIFF → JPEG transcoding (`msgbrowse media`) | No: the distroless image ships no converter | Yes, with `sips`, ImageMagick, or libheif |
+
+Two consequences worth knowing before you commit to the container path:
+
+- **HEIC/TIFF photos show placeholder tiles.** With no converter on `PATH` the
+  transcode pass is a no-op (ADR-0014), so the gallery renders a labeled tile
+  with a download link instead of an inline image. Nothing fails; those photos
+  are simply not displayed. Web-native formats (JPEG, PNG, GIF, WebP, BMP) are
+  served as-is.
+- **iMessage and WhatsApp stay on the host.** Export with the upstream tools and
+  import with the native binary. Reading live iMessage data also needs macOS
+  Full Disk Access, which a container cannot grant.
+
+If you need HEIC photos in a containerized gallery, either transcode with the
+native CLI (the derivative cache is keyed by the source file's **absolute path**,
+so this only fills the container's cache when the archive is visible at the same
+path on both sides), or build a local image variant whose runtime stage installs
+`heif-convert` or ImageMagick. The second gives up the static, distroless,
+no-shell posture that keeps the image small and auditable (ADR-0013, ADR-0014);
+[ADR-0032](/decisions/0032-container-capability-boundary) records that
+trade-off and what a supported path would take.
+
 :::tip
 No LLM proxy yet? Run the bundled, fully local LiteLLM with `make up-bundled`
 and set `MSGBROWSE_LLM_BASE_URL=http://litellm:4000/v1`. Until an endpoint is

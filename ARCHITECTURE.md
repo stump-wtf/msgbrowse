@@ -179,3 +179,9 @@ LiteLLM proxy (optional Ollama behind it), bind-mounts the archive read-only,
 keeps app data in a named volume, publishes the UI to host loopback only, and
 hardens the app container (read-only rootfs, dropped capabilities, no privilege
 escalation).
+
+That hardening bounds what the container can do: it serves one read-only
+`signal-export` archive, mounts no iMessage or WhatsApp root, and carries no
+image converter on `PATH`, so the HEIC/TIFF pass (ADR-0014) is a no-op in there.
+Exporting and transcoding are host-side CLI steps; ADR-0032 records the boundary
+and what widening it would cost.
