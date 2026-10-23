@@ -57,7 +57,7 @@ DESKTOP_BIN  := msgbrowse
 DESKTOP_OUT  := build/bin/$(DESKTOP_BIN)
 DESKTOP_TAGS ?= desktop,production,webkit2_41
 
-.PHONY: all build install run test cover check check-migrations fmt fmt-check lint vet tidy clean clean-tools css up up-bundled down logs signal-import embed journal desktop-linux desktop-test
+.PHONY: all build install run test cover check check-migrations check-toolchain-pins fmt fmt-check lint vet tidy clean clean-tools css up up-bundled down logs signal-import embed journal desktop-linux desktop-test
 
 # Base ref the migration immutability guard diffs against (#217). Override for
 # a branch that targets something other than main.
@@ -98,10 +98,13 @@ lint: fmt-check vet ## Static checks only (the uniform cross-repo entry point)
 tidy: ## Tidy go.mod/go.sum
 	$(GO) mod tidy
 
-check: fmt-check vet check-migrations test test-race ## CI gate: format check, vet, migration guard, tests (+race on concurrent paths)
+check: fmt-check vet check-migrations check-toolchain-pins test test-race ## CI gate: format check, vet, migration + toolchain-pin guards, tests (+race on concurrent paths)
 
 check-migrations: ## Fail if a migration that already shipped was edited or deleted (#217)
 	./scripts/check-migrations.sh $(MIGRATION_BASE_REF)
+
+check-toolchain-pins: ## Fail if a bundled download lost its digest pin (#140)
+	./scripts/check-toolchain-pins.sh
 
 desktop-linux: ## Build the Linux desktop app to cmd/msgbrowse-desktop/build/bin/msgbrowse (cgo; needs GTK3/WebKit2GTK dev packages)
 	cd $(DESKTOP_DIR) && CGO_ENABLED=1 $(GO) build -tags $(DESKTOP_TAGS) -o $(DESKTOP_OUT) .
