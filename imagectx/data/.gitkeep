@@ -1,0 +1,2 @@
+# Placeholder so git can carry this directory into the image; the runtime
+# stage chowns the whole tree to uid 65532 (see docker/release.Dockerfile).
