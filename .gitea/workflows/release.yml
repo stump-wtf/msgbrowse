@@ -1,0 +1,399 @@
+# Release publishing: multi-arch images + GitHub Release with binaries
+#
+# Runs on every v* tag on the CANONICAL Gitea repo and publishes, per
+# SPEC-0012 / ADR-0019:
+#
+#   1. Multi-arch (linux/amd64 + linux/arm64) container images to the Gitea
+#      registry (gitea.stump.rocks/stump.wtf/msgbrowse) and to
+#      ghcr.io/stump-wtf/msgbrowse, tagged <version>, latest and edge.
+#      Both registries receive the SAME manifest digest: the multi-arch
+#      index is assembled registry-side from identical per-arch images.
+#   2. A Gitea release on the canonical repo with CGO_ENABLED=0
+#      server/CLI binaries (darwin/linux x amd64/arm64) + sha256SUMS.
+#   3. A GitHub Release on the stump-wtf mirror with the same binary
+#      assets, created or updated via the GitHub API so the desktop
+#      slice published by .github/workflows/desktop.yml is left intact.
+#
+# The ghcr.io + GitHub Release legs are gated on secrets.GHCR_TOKEN, the
+# one owner-only step, tracked in stump.wtf/msgbrowse#545. Without that
+# secret those legs hard-fail with minting instructions instead of
+# silently publishing half a release; the Gitea-side legs work without it.
+#
+# Images are assembled WITHOUT QEMU: the Go binary is cross-compiled
+# natively (CGO_ENABLED=0, pure-Go driver), each arch image is a COPY-only
+# build (docker/release.Dockerfile, no RUN step, so no foreign-arch
+# execution happens), and the multi-arch index is created registry-side
+# with docker buildx imagetools. This keeps tag builds fast and avoids the
+# binfmt-registration step act_runner usually cannot perform.
+#
+# Triggers: a human-pushed tag fires on: push: tags. The automated tags cut
+# by auto-release.yaml never deliver a tag push event on this instance
+# (see the pipeline.yaml note: tags pushed from inside a workflow run do
+# not fire downstream workflows), so auto-release.yaml ALSO dispatches
+# this workflow with the new tag, the same way it dispatches desktop.yml
+# on the mirror.
+#
+# @joestump-agent 10/23/2026 - Created. SPEC-0012 release publishing
+#   (stump.wtf/msgbrowse#112): the container + binary-artifact legs the
+#   desktop-only release slice (PR #246) left unbuilt.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release (e.g. v1.2.3). Defaults to the dispatched ref.
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  GH_API: https://api.github.com/repos/stump-wtf/msgbrowse
+  GH_UPLOADS: https://uploads.github.com/repos/stump-wtf/msgbrowse
+  GITEA_IMAGE: gitea.stump.rocks/stump.wtf/msgbrowse
+  GHCR_IMAGE: ghcr.io/stump-wtf/msgbrowse
+  # Username for the Gitea container registry login (the REGISTRY_TOKEN PAT
+  # owner) — matches the default in stump.wtf/ci go-service.yaml.
+  REGISTRY_USERNAME: joestump
+  # Username ghcr.io expects for GHCR_TOKEN. If the owner mints the PAT
+  # from a different GitHub account, change that account name here.
+  GHCR_USERNAME: joestump
+
+jobs:
+  # ---- containers: multi-arch build + publish -----------------------------
+  container-images:
+    name: Publish multi-arch images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve the release tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag }}"
+          [ -n "$tag" ] || tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            v*) ;;
+            *) echo "::error::'${tag}' is not a v* tag" && exit 1 ;;
+          esac
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Cross-compile the linux binaries
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --short HEAD)"
+          bdate="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w \
+                -X github.com/joestump/msgbrowse/internal/cli.Version=${TAG} \
+                -X github.com/joestump/msgbrowse/internal/cli.Commit=${commit} \
+                -X github.com/joestump/msgbrowse/internal/cli.BuildDate=${bdate}" \
+              -o "imagectx/linux/${arch}/msgbrowse" ./cmd/msgbrowse
+          done
+          ls -l imagectx/linux/*/
+
+      - name: Log in to the Gitea registry
+        run: |
+          set -euo pipefail
+          if [ -z "${{ secrets.REGISTRY_TOKEN }}" ]; then
+            echo "::error::REGISTRY_TOKEN is not set. Add a Gitea PAT with" \
+                 "write:package as an org or repo Actions secret (the same one" \
+                 "the pipeline image push uses). Without it no image publishes."
+            exit 1
+          fi
+          echo "${{ secrets.REGISTRY_TOKEN }}" | docker login gitea.stump.rocks \
+            -u "${REGISTRY_USERNAME}" --password-stdin
+
+      - name: Build and push the per-arch images
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # A docker-container builder is required to target a platform other
+          # than the runner's own; the assembly stage has no RUN step, so no
+          # cross-arch emulation ever happens.
+          docker buildx inspect release >/dev/null 2>&1 ||
+            docker buildx create --name release --driver docker-container >/dev/null
+          docker buildx use release
+          for arch in amd64 arm64; do
+            docker buildx build --platform "linux/${arch}" \
+              -f docker/release.Dockerfile --build-arg "ARCH=${arch}" \
+              --provenance=false --sbom=false \
+              -t "${GITEA_IMAGE}:${TAG}-${arch}" --push .
+          done
+
+      - name: Publish the multi-arch index to the Gitea registry
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            -t "${GITEA_IMAGE}:${TAG}" \
+            -t "${GITEA_IMAGE}:latest" \
+            -t "${GITEA_IMAGE}:edge" \
+            "${GITEA_IMAGE}:${TAG}-amd64" "${GITEA_IMAGE}:${TAG}-arm64"
+
+      - name: Publish the multi-arch index to ghcr.io
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GHCR_TOKEN:-}" ]; then
+            echo "::error::GHCR_TOKEN is not set, so nothing was published to" \
+                 "ghcr.io. Owner step (stump.wtf/msgbrowse#545, see also #112):" \
+                 "mint a GitHub PAT with repo + write:packages scope and store" \
+                 "it as the GHCR_TOKEN Actions secret on this repo. The Gitea" \
+                 "registry leg above succeeded and is complete on its own."
+            exit 1
+          fi
+          echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USERNAME}" --password-stdin
+          # Sources are the per-arch images just pushed to the Gitea
+          # registry, so ghcr.io gets byte-identical manifests: same digest
+          # in both registries, per the SPEC-0012 scenario.
+          docker buildx imagetools create \
+            -t "${GHCR_IMAGE}:${TAG}" \
+            -t "${GHCR_IMAGE}:latest" \
+            -t "${GHCR_IMAGE}:edge" \
+            "${GITEA_IMAGE}:${TAG}-amd64" "${GITEA_IMAGE}:${TAG}-arm64"
+
+  # ---- binaries: shared shape for both release legs ------------------------
+  # Each release leg builds the binaries itself rather than passing them
+  # through workflow artifacts: this instance has never exercised artifact
+  # round-trips on a release run, and a Go cross-compile is cheap insurance
+  # against a second way for a release to half-publish.
+  gitea-release:
+    name: Publish the Gitea release with binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve the release tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag }}"
+          [ -n "$tag" ] || tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            v*) ;;
+            *) echo "::error::'${tag}' is not a v* tag" && exit 1 ;;
+          esac
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Build the release binaries
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --short HEAD)"
+          bdate="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for pair in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os="${pair%/*}"; arch="${pair#*/}"
+            GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w \
+                -X github.com/joestump/msgbrowse/internal/cli.Version=${TAG} \
+                -X github.com/joestump/msgbrowse/internal/cli.Commit=${commit} \
+                -X github.com/joestump/msgbrowse/internal/cli.BuildDate=${bdate}" \
+              -o "dist/${os}/${arch}/msgbrowse" ./cmd/msgbrowse
+            tar -czf "msgbrowse-${TAG}-${os}-${arch}.tar.gz" \
+              -C "dist/${os}/${arch}" msgbrowse
+          done
+          sha256sum msgbrowse-${TAG}-*.tar.gz > "sha256SUMS-${TAG}.txt"
+
+      - name: Generate release notes
+        id: notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          prev="$(git tag -l 'v*' --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+          if [ -n "$prev" ]; then
+            notes="$(git log --no-merges --pretty=format:'- %s' "${prev}..${TAG}")"
+          else
+            notes="Initial release."
+          fi
+          {
+            echo 'notes<<EOF'
+            printf '%s\n\nInstall (Homebrew):\n\n```\nbrew install stump-wtf/tap/msgbrowse\n```\n\nChecksums: sha256SUMS-%s.txt\n' "$notes" "$TAG"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create or update the Gitea release and upload assets
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          BODY: ${{ steps.notes.outputs.notes }}
+          API: ${{ github.api_url }}/repos/${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # No python/jq on this runner image (see stump.wtf/ci go-service
+          # notes), so JSON is handled with tr/grep/sed only.
+          json_escape() {
+            printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
+              awk '{gsub(/\t/, "\\t"); printf "%s\\n", $0}'
+          }
+          payload=$(printf '{"tag_name":"%s","name":"%s","body":%s,"draft":false,"prerelease":true}' \
+            "$TAG" "$TAG" "$(json_escape "$BODY")")
+          id=$(curl -sf -X POST -H "Authorization: token ${GITHUB_TOKEN}" \
+            -H 'content-type: application/json' -d "$payload" \
+            "${API}/releases" |
+            grep -o '"id":[[:space:]]*[0-9]\+' | head -n 1 | cut -d: -f2 | tr -d ' ') ||
+          id=$(curl -sf -H "Authorization: token ${GITHUB_TOKEN}" \
+            "${API}/releases/tags/${TAG}" |
+            grep -o '"id":[[:space:]]*[0-9]\+' | head -n 1 | cut -d: -f2 | tr -d ' ')
+          [ -n "$id" ] || { echo "::error::could not resolve a release id for ${TAG}"; exit 1; }
+          echo "release id ${id}"
+          for f in msgbrowse-${TAG}-*.tar.gz "sha256SUMS-${TAG}.txt"; do
+            existing=$(curl -sf -H "Authorization: token ${GITHUB_TOKEN}" \
+              "${API}/releases/${id}/assets" | tr '{' '\n' |
+              grep "\"name\":\"${f}\"" |
+              grep -o '"id":[[:space:]]*[0-9]\+' | cut -d: -f2 | tr -d ' ' || true)
+            for a in $existing; do
+              curl -sf -X DELETE -H "Authorization: token ${GITHUB_TOKEN}" \
+                "${API}/releases/assets/${a}" > /dev/null
+            done
+            curl -sf -X POST -H "Authorization: token ${GITHUB_TOKEN}" \
+              -F "attachment=@${f}" "${API}/releases/${id}/assets?name=${f}" -o /dev/null
+            echo "uploaded ${f}"
+          done
+
+  # ---- GitHub Release: owner-gated on GHCR_TOKEN ---------------------------
+  github-release:
+    name: Publish GitHub Release with binaries
+    needs: [container-images]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail fast when GHCR_TOKEN is not configured
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GHCR_TOKEN:-}" ]; then
+            echo "::error::GHCR_TOKEN is not set, so the GitHub Release leg" \
+                 "published nothing. Owner step (stump.wtf/msgbrowse#545, see" \
+                 "also #112): mint a GitHub PAT with repo + write:packages" \
+                 "scope and store it as the GHCR_TOKEN Actions secret on this" \
+                 "repo. Nothing is half-published: this leg runs before any" \
+                 "GitHub-side change."
+            exit 1
+          fi
+
+      - name: Resolve the release tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag }}"
+          [ -n "$tag" ] || tag="${GITHUB_REF_NAME}"
+          case "$tag" in
+            v*) ;;
+            *) echo "::error::'${tag}' is not a v* tag" && exit 1 ;;
+          esac
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Build the release binaries
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse --short HEAD)"
+          bdate="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for pair in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os="${pair%/*}"; arch="${pair#*/}"
+            GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w \
+                -X github.com/joestump/msgbrowse/internal/cli.Version=${TAG} \
+                -X github.com/joestump/msgbrowse/internal/cli.Commit=${commit} \
+                -X github.com/joestump/msgbrowse/internal/cli.BuildDate=${bdate}" \
+              -o "dist/${os}/${arch}/msgbrowse" ./cmd/msgbrowse
+            tar -czf "msgbrowse-${TAG}-${os}-${arch}.tar.gz" \
+              -C "dist/${os}/${arch}" msgbrowse
+          done
+          sha256sum msgbrowse-${TAG}-*.tar.gz > "sha256SUMS-${TAG}.txt"
+
+      - name: Generate release notes
+        id: notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          prev="$(git tag -l 'v*' --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+          if [ -n "$prev" ]; then
+            notes="$(git log --no-merges --pretty=format:'- %s' "${prev}..${TAG}")"
+          else
+            notes="Initial release."
+          fi
+          {
+            echo 'notes<<EOF'
+            printf '%s\n\nInstall (Homebrew):\n\n```\nbrew install stump-wtf/tap/msgbrowse\n```\n\nChecksums: sha256SUMS-%s.txt\n' "$notes" "$TAG"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create or update the GitHub Release and upload assets
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          BODY: ${{ steps.notes.outputs.notes }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -euo pipefail
+          auth="Authorization: token ${GHCR_TOKEN}"
+          # No python/jq on this runner image (see stump.wtf/ci go-service
+          # notes), so JSON is handled with tr/grep/sed only.
+          json_escape() {
+            printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
+              awk '{gsub(/\t/, "\\t"); printf "%s\\n", $0}'
+          }
+          id=$(curl -sf -H "$auth" -H 'Accept: application/vnd.github+json' \
+            "${GH_API}/releases/tags/${TAG}" |
+            grep -o '"id":[[:space:]]*[0-9]\+' | head -n 1 | cut -d: -f2 | tr -d ' ') || {
+            payload=$(printf '{"tag_name":"%s","name":"%s","body":%s,"draft":false,"prerelease":true}' \
+              "$TAG" "$TAG" "$(json_escape "$BODY")")
+            id=$(curl -sf -X POST -H "$auth" -H 'content-type: application/json' \
+              -d "$payload" "${GH_API}/releases" |
+              grep -o '"id":[[:space:]]*[0-9]\+' | head -n 1 | cut -d: -f2 | tr -d ' ')
+          }
+          [ -n "$id" ] || { echo "::error::could not resolve a release id for ${TAG}"; exit 1; }
+          echo "release id ${id}"
+          for f in msgbrowse-${TAG}-*.tar.gz "sha256SUMS-${TAG}.txt"; do
+            existing=$(curl -sf -H "$auth" "${GH_API}/releases/${id}/assets?per_page=100" |
+              tr '{' '\n' | grep "\"name\":\"${f}\"" |
+              grep -o '"id":[[:space:]]*[0-9]\+' | cut -d: -f2 | tr -d ' ' || true)
+            for a in $existing; do
+              curl -sf -X DELETE -H "$auth" "${GH_API}/releases/assets/${a}" > /dev/null
+            done
+            curl -sf -X POST -H "$auth" \
+              -H 'content-type: application/gzip' \
+              --data-binary "@${f}" \
+              "${GH_UPLOADS}/releases/${id}/assets?name=${f}" -o /dev/null
+            echo "uploaded ${f}"
+          done

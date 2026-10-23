@@ -2,6 +2,7 @@
 /msgbrowse
 /bin/
 /dist/
+/imagectx/linux/
 
 # Desktop shell: Wails CLI build output and generated scaffolding — the shell
 # has no JS frontend (wails.json is the only tracked Wails file); the CLI
