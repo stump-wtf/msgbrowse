@@ -52,6 +52,15 @@
 #   legs there; like the tap bump before it, a release leg waiting on a
 #   tag-push event that automated tags never deliver is the failure mode
 #   this dispatch exists to prevent.
+#
+# @joestump-agent 10/24/2026 - Make the mirror-push step self-diagnosing
+#   (#527). git's username-prompt fallback made a rejected credential and a
+#   malformed header look identical ("could not read Username") for 20+
+#   releases: GIT_TERMINAL_PROMPT=0 removes the prompt so GitHub's rejection
+#   surfaces as-is, the push fails loudly naming the real cause, and the
+#   header build moves to an explicit variable in the same style as the tag
+#   push above. A 401 that survives this change is a credential problem
+#   (#530: verify or rotate the secret), not a workflow one.
 
 name: Auto release
 
@@ -117,8 +126,26 @@ jobs:
           TAG: ${{ steps.version.outputs.next }}
         run: |
           set -euo pipefail
-          git -c "http.extraheader=Authorization: Basic $(printf 'x-access-token:%s' "$GH_MIRROR_TOKEN" | base64 -w0)" \
-            push "${GH_MIRROR_URL}" "${TAG}"
+          # Build the Basic header explicitly, the way the tag push above
+          # builds its header: x-access-token:<PAT> base64'd on one line
+          # (base64 -w0). GIT_TERMINAL_PROMPT=0 stops git prompting for a
+          # username when the credential is rejected, which until now turned
+          # every auth failure into the same misleading "could not read
+          # Username" and hid whether the header or the token broke.
+          basic=$(printf 'x-access-token:%s' "$GH_MIRROR_TOKEN" | base64 -w0)
+          if ! GIT_TERMINAL_PROMPT=0 git \
+              -c "http.extraheader=Authorization: Basic ${basic}" \
+              push "${GH_MIRROR_URL}" "${TAG}"; then
+            echo "::error::GitHub rejected the mirror push with"
+            echo "::error::GH_MIRROR_TOKEN attached. There is no credential"
+            echo "::error::prompt this time, so this is GitHub's verdict on"
+            echo "::error::the credential, not a git quirk. Verify or rotate"
+            echo "::error::the GH_MIRROR_TOKEN secret (contents:write on"
+            echo "::error::stump-wtf/msgbrowse, SSO-authorized): see #530."
+            echo "::error::The tag is safe on Gitea; re-run this workflow"
+            echo "::error::after the secret is fixed."
+            exit 1
+          fi
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
             -H "Authorization: token ${GH_MIRROR_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
