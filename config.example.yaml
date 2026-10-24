@@ -50,6 +50,9 @@ llm:
 # In-app message sources ("Providers"). Enabled sources auto-refresh on this
 # cadence — `serve` and the desktop app re-run each source's export + incremental
 # import in the background so the archive stays current without a manual click.
+# Normally you set this from Settings → Background auto-refresh (it writes this
+# key live, no restart); on macOS Settings can also register a per-user launchd
+# agent that fires the same refresh (`msgbrowse refresh`) while the app is closed.
 providers:
   # How often Enabled sources auto-refresh. Set to 0 to disable auto-refresh
   # (the per-source manual Refresh control still works). Go duration string.

@@ -89,6 +89,18 @@ The `llm` block configures the one OpenAI-compatible endpoint msgbrowse ever tal
 | `llm.max_concurrency` | int | `4` | Maximum concurrent LLM requests. |
 | `llm.timeout` | duration | `60s` | Per-request timeout, as a Go duration string (`30s`, `2m`, ...). |
 
+### `providers.*`
+
+Background auto-refresh (#144). Enabled sources re-run export + incremental
+import on this cadence, adding only what is new: while the app or `serve`
+runs, the in-process scheduler fires; on macOS a per-user LaunchAgent can fire
+the same refresh while the app is closed. Both read this one key, and the
+Settings card writes it live — no restart, no file editing.
+
+| Key | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `providers.refresh_interval` | duration | `6h` | Cadence for auto-refreshing enabled sources, as a Go duration string (`1h`, `6h`, `24h`, …). `0` turns auto-refresh off everywhere, including the background agent. |
+
 ### `journal.*`
 
 | Key | Type | Default | Purpose |

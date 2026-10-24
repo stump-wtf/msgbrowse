@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	yaml "go.yaml.in/yaml/v3"
 )
@@ -222,5 +223,69 @@ func TestSaveBackupsRoundTrip(t *testing.T) {
 	ret, _ = blk["retention"].(map[string]any)
 	if ret == nil || ret["yearly"] != 2 {
 		t.Errorf("second save retention = %v, want yearly 2", ret)
+	}
+}
+
+// TestSaveAutoRefreshRoundTrip (issue #144): the Settings cadence save writes
+// only providers.refresh_interval, creates a minimal file when absent, and
+// round-trips every unrelated key — including an existing providers block's
+// siblings.
+func TestSaveAutoRefreshRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("llm:\n  base_url: http://x/v1\nproviders:\n  refresh_interval: \"2h\"\n  other_key: keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveAutoRefresh(path, 12*time.Hour); err != nil {
+		t.Fatalf("SaveAutoRefresh: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	llmBlk, _ := doc["llm"].(map[string]any)
+	if llmBlk == nil || llmBlk["base_url"] != "http://x/v1" {
+		t.Errorf("llm block lost: %v", doc)
+	}
+	p, _ := doc["providers"].(map[string]any)
+	if p == nil || p["refresh_interval"] != "12h0m0s" || p["other_key"] != "keep" {
+		t.Errorf("providers = %v, want refresh_interval 12h0m0s + other_key kept", p)
+	}
+
+	// Fresh file: only the providers block.
+	fresh := filepath.Join(t.TempDir(), "nested", "config.yaml")
+	if err := SaveAutoRefresh(fresh, 0); err != nil {
+		t.Fatalf("SaveAutoRefresh fresh: %v", err)
+	}
+	b, _ = os.ReadFile(fresh)
+	doc = map[string]any{}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc) != 1 {
+		t.Errorf("fresh file keys = %v, want providers only", doc)
+	}
+	p, _ = doc["providers"].(map[string]any)
+	if p == nil || p["refresh_interval"] != "0s" {
+		t.Errorf("fresh providers = %v, want refresh_interval 0s", p)
+	}
+
+	// And it round-trips through Load the way the scheduler reads it.
+	if err := SaveAutoRefresh(path, 6*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	v, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cfg, err := Unmarshal(v)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if cfg.Providers.RefreshInterval != 6*time.Hour {
+		t.Errorf("loaded interval = %v, want 6h", cfg.Providers.RefreshInterval)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	yaml "go.yaml.in/yaml/v3"
 )
@@ -96,6 +97,43 @@ func SaveBackups(path, dir string, retention RetentionConfig) error {
 	retentionBlock["yearly"] = retention.Yearly
 	backupsBlock["retention"] = retentionBlock
 	doc["backups"] = backupsBlock
+
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	return atomicWrite(path, out)
+}
+
+// SaveAutoRefresh merges providers.refresh_interval into the YAML config file
+// at path, creating the file (and its directory) if absent (issue #144). It
+// writes only that key; unrelated keys round-trip verbatim. The interval is
+// written as a Go duration string ("6h", "0s", …) matching config.example.yaml,
+// where 0 disables auto-refresh. This is the Settings-UI save-back: the cadence
+// is chosen in the browser, not by editing the file.
+func SaveAutoRefresh(path string, interval time.Duration) error {
+	doc := map[string]any{}
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := yaml.Unmarshal(b, &doc); err != nil {
+			return fmt.Errorf("parse existing config %q: %w", path, err)
+		}
+		if doc == nil {
+			doc = map[string]any{}
+		}
+	case os.IsNotExist(err):
+		// No file yet: create one holding only the providers block below.
+	default:
+		return fmt.Errorf("read config %q: %w", path, err)
+	}
+
+	providersBlock, ok := doc["providers"].(map[string]any)
+	if !ok || providersBlock == nil {
+		providersBlock = map[string]any{}
+	}
+	providersBlock["refresh_interval"] = interval.String()
+	doc["providers"] = providersBlock
 
 	out, err := yaml.Marshal(doc)
 	if err != nil {

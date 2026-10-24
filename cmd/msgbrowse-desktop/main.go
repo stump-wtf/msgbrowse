@@ -85,10 +85,19 @@ func run() error {
 	// default-hidden launch could strand users with no window and no tray.
 	// The packaging story flips the default once that validation lands.
 	hidden := flag.Bool("hidden", false, "start menubar-only: keep the window hidden until View Messages is chosen from the tray")
+	// The LaunchAgent's exec target (issue #144): refresh once with the bundled
+	// toolchain and exit, without opening a window, a tray or a listener.
+	refreshOnce := flag.Bool("refresh", false, "refresh enabled sources once in the background and exit (launchd entry point)")
 	flag.Parse()
 
 	cfg, err := embedded.LoadConfig(*cfgFile)
 	if err != nil {
+		return err
+	}
+
+	if *refreshOnce {
+		n, err := embedded.RefreshOnce(context.Background(), cfg, slog.Default())
+		fmt.Printf("msgbrowse: refreshed %d source(s)\n", n)
 		return err
 	}
 

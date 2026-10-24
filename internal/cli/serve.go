@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"syscall"
 
+	"github.com/joestump/msgbrowse/internal/autorefresh"
 	"github.com/joestump/msgbrowse/internal/backup"
 	"github.com/joestump/msgbrowse/internal/config"
 	"github.com/joestump/msgbrowse/internal/embed"
 	"github.com/joestump/msgbrowse/internal/facts"
 	"github.com/joestump/msgbrowse/internal/ingest"
 	"github.com/joestump/msgbrowse/internal/journal"
+	"github.com/joestump/msgbrowse/internal/launchdagent"
 	"github.com/joestump/msgbrowse/internal/onboardsvc"
 	"github.com/joestump/msgbrowse/internal/sentiment"
 	"github.com/joestump/msgbrowse/internal/setup"
@@ -79,9 +82,25 @@ func newServeCommand() *cobra.Command {
 
 			// Background provider auto-refresh (replaces the retired "Refresh all
 			// sources" button): re-import each Enabled source's delta on the
-			// configured cadence. No-op when disabled (providers.refresh_interval
+			// configured cadence. Parks when disabled (providers.refresh_interval
 			// <= 0); drains with the shared context.
 			go srv.StartAutoRefresh(ctx, cfg.Providers.RefreshInterval)
+
+			// The Settings card's save seam (issue #144): persists the cadence,
+			// re-arms the loop above live, and on macOS registers the LaunchAgent
+			// that runs `msgbrowse refresh` while this process is gone. The agent
+			// execs THIS binary — a brew upgrade moving it shows up in doctor as a
+			// stale registration, fixed by one Save.
+			var agentArgs []string
+			if exe, err := os.Executable(); err == nil {
+				agentArgs = []string{exe, "refresh"}
+			}
+			srv.SetAutoRefresher(&autorefresh.Applier{
+				ConfigPath: func() (string, error) { return llmConfigSavePath(cfg) },
+				Scheduler:  srv,
+				Agent:      launchdagent.New(),
+				AgentArgs:  agentArgs,
+			})
 
 			// The Settings → LLM tab (#191): saves persist the three llm
 			// keys into the loaded config file and swap the process's live

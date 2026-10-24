@@ -83,6 +83,7 @@ func NewRootCommand() *cobra.Command {
 		newDevicesCommand(),
 		newDoctorCommand(),
 		newExportCommand(),
+		newRefreshCommand(),
 		newSyncCommand(),
 		newEmbedCommand(),
 		newFactsCommand(),

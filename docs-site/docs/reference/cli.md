@@ -139,6 +139,16 @@ msgbrowse serve --listen-addr 127.0.0.1:9000
 The UI has no authentication. Only expose it on a non-loopback address behind your own access control.
 :::
 
+## `msgbrowse refresh`
+
+The one-shot background auto-refresh (#144): re-runs export + incremental import for every source enabled in the store, waits for each job to finish, and prints the count. Sources paired as replicas are skipped (their importer peer exports); a source whose exporter can't be found is reported and skipped.
+
+This is the same pass the in-process scheduler and the launchd agent run, so it doubles as the manual test for scheduled background refresh — run it once and watch the delta land.
+
+```bash
+msgbrowse refresh
+```
+
 ## `msgbrowse doctor`
 
 Read-only setup diagnostic. Runs checks over your configuration, data directory, archives, and imported attachment rows, printing one line per check (`✓` pass, `⚠` warn, `✗` problem) and a summary. Exits non-zero only if a check fails, so it is safe in scripts. Its headline check catches iMessage exports done without copy mode. See [Troubleshooting](./troubleshooting.md) for every check and its remediation.

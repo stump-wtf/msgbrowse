@@ -11,7 +11,11 @@
 #      desktop.yml on it, so the desktop matrix builds and publishes the
 #      GitHub Release (macOS runners only exist there). This bypasses the
 #      push-mirror's 8h sync interval, which otherwise delays the release by
-#      up to most of a day.
+#      up to most of a day. The release pipeline (release.yml: multi-arch
+#      images + binary release assets) is dispatched the same way on THIS
+#      repo: a tag pushed from inside a workflow run delivers no tag-push
+#      event here, so release.yml's on: push: tags trigger would otherwise
+#      never fire for an automated release.
 #   3. The tap-bump job below waits for that release's assets and runs
 #      scripts/tap-bump.sh, which converges stump.wtf/homebrew-tap (formula
 #      + desktop cask) on the newest installable release. It runs even when
@@ -42,6 +46,12 @@
 #   that pipeline. It does not (#428 had already found that), so the copy it
 #   deleted was the only one that ever ran: the tap froze on v0.8.25 while
 #   v0.8.26-v0.8.39 were built and released.
+#
+# @joestump-agent 10/23/2026 - Dispatch release.yml on the new tag. SPEC-0012
+#   release publishing (issue #112) lands the container + binary-artifact
+#   legs there; like the tap bump before it, a release leg waiting on a
+#   tag-push event that automated tags never deliver is the failure mode
+#   this dispatch exists to prevent.
 
 name: Auto release
 
@@ -63,6 +73,7 @@ jobs:
     env:
       GH_MIRROR_URL: https://github.com/stump-wtf/msgbrowse.git
       GH_API: https://api.github.com/repos/stump-wtf/msgbrowse
+      GITEA_API: https://gitea.stump.rocks/api/v1/repos/stump.wtf/msgbrowse
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,6 +125,20 @@ jobs:
             "${GH_API}/actions/workflows/desktop.yml/dispatches" \
             -d "{\"ref\":\"${TAG}\"}")
           echo "desktop dispatch on ${TAG}: HTTP ${code}"
+          [ "$code" = "204" ]
+
+      - name: Dispatch the release pipeline on this repo
+        env:
+          TAP_PUSH_TOKEN: ${{ secrets.TAP_PUSH_TOKEN }}
+          TAG: ${{ steps.version.outputs.next }}
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: token ${TAP_PUSH_TOKEN}" \
+            -H 'content-type: application/json' \
+            "${GITEA_API}/actions/workflows/release.yml/dispatches" \
+            -d "{\"ref\":\"refs/tags/${TAG}\"}")
+          echo "release.yml dispatch on ${TAG}: HTTP ${code}"
           [ "$code" = "204" ]
 
   # Not gated on the tag job succeeding. When the mirror push above fails the
