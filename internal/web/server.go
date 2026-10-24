@@ -231,6 +231,16 @@ type Server struct {
 	// #430). Wired via SetAutostart by the shell only; nil (browser mode)
 	// renders no toggle and leaves POST /settings/autostart unregistered.
 	autostart Autostarter
+	// autoRefresher is the Settings card's save seam for background
+	// auto-refresh (issue #144): serve and the desktop shell wire an applier
+	// that persists the cadence, re-arms the live scheduler, and installs or
+	// removes the platform agent. Wired via SetAutoRefresher; nil renders no
+	// card and leaves POST /settings/autorefresh unregistered.
+	autoRefresher AutoRefresher
+	// auto carries the scheduler's live cadence; autoWake wakes its loop when
+	// SetAutoRefresh changes it (issue #144, "no restart to apply").
+	auto     autoRefreshState
+	autoWake chan struct{}
 	// llmConfig is the live LLM settings source behind the Settings → LLM tab
 	// (#191): serve and the desktop shell wire an llm.Applier over the shared
 	// llm.Holder via SetLLMConfig. nil renders the tab from llmBoot and makes
@@ -341,6 +351,7 @@ func NewServer(st Store, cfg *config.Config, log *slog.Logger) (*Server, error) 
 		log:               log,
 		deviceSyncEnabled: cfg.DeviceSync.Enabled,
 		setupTokens:       newSetupTokens(),
+		autoWake:          make(chan struct{}, 1),
 		journalExclude:    cfg.Journal.ExcludeConversations,
 		llmBoot: llm.Settings{
 			BaseURL:    cfg.LLM.BaseURL,
@@ -672,6 +683,13 @@ func (s *Server) routes() http.Handler {
 	// route, and the settings page never sees a dead toggle.
 	if s.autostart != nil {
 		mux.HandleFunc("POST /settings/autostart", s.handleAutostart)
+	}
+	// Background auto-refresh save (issue #144): same registration-only-when-
+	// wired contract — the card's cadence select and closed-app toggle need
+	// an applier behind them, which browser mode without a writable config
+	// never has.
+	if s.autoRefresher != nil {
+		mux.HandleFunc("POST /settings/autorefresh", s.handleAutoRefresh)
 	}
 
 	// Unknown routes render the styled error page (audit F7, 2026-09-05)

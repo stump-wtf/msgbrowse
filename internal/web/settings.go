@@ -139,6 +139,21 @@ type settingsData struct {
 	// AutostartResult is the post-redirect banner state after the toggle
 	// POST: "ok" or "error" — the same fixed-enum contract as PairResult.
 	AutostartResult string
+	// AutoRefreshAvailable gates the background auto-refresh card (issue
+	// #144): true whenever a save seam is wired — serve and desktop both
+	// wire one; only a server with no writable config seam renders no card.
+	AutoRefreshAvailable bool
+	// AutoRefreshCadence is the live cadence as a Go duration string
+	// ("6h", "0s" = off); the select marks it "Other" when it is a value
+	// the preset options do not offer.
+	AutoRefreshCadence string
+	// AutoRefreshAgentAvailable / AutoRefreshAgentEnabled describe the
+	// closed-app agent (launchd on macOS): false/false elsewhere, so the
+	// toggle renders only where it can do something.
+	AutoRefreshAgentAvailable bool
+	AutoRefreshAgentEnabled   bool
+	// AutoRefreshResult is the post-redirect banner state: "ok" | "error".
+	AutoRefreshResult string
 }
 
 // settingsPairing is the pairing section's data while the engine is running.
@@ -241,6 +256,18 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if ar := r.URL.Query().Get("autostart"); autostartResultStates[ar] {
 		data.AutostartResult = ar
 	}
+	// Background auto-refresh (issue #144): cadence + closed-app toggle, read
+	// live through the seam so the card reflects reality even if the plist or
+	// the config changed under us.
+	if avail, agentAvail, agentOn, cadence := s.autoRefreshPageData(); avail {
+		data.AutoRefreshAvailable = true
+		data.AutoRefreshCadence = cadence
+		data.AutoRefreshAgentAvailable = agentAvail
+		data.AutoRefreshAgentEnabled = agentOn
+	}
+	if ar := r.URL.Query().Get("autorefresh"); autoRefreshResultStates[ar] {
+		data.AutoRefreshResult = ar
+	}
 	// The two-step unpair confirm state (#158): ?unpair=confirm&device=<id>
 	// marks exactly the matching REGISTRY peer's row. The device parameter is
 	// request-derived but strictly validated — it must canonicalize as a
@@ -310,10 +337,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		data.SetupToken = tok
 	}
-	// The launch-at-login form (issue #430) posts through the same gate, so
-	// it needs a live token even when device sync (the pairing source above)
-	// is off — mint one for it independently.
-	if s.autostart != nil && data.SetupToken == "" {
+	// The launch-at-login and auto-refresh forms (issues #430/#144) post
+	// through the same gate, so either needs a live token even when device
+	// sync (the pairing source above) is off — mint one independently.
+	if (s.autostart != nil || s.autoRefresher != nil) && data.SetupToken == "" {
 		tok, err := s.setupTokens.mint()
 		if err != nil {
 			s.serverError(w, err)

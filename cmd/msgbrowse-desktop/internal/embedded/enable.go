@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/joestump/msgbrowse/cmd/msgbrowse-desktop/internal/toolchain"
 	"github.com/joestump/msgbrowse/internal/config"
@@ -51,6 +52,22 @@ func wireEnable(cfg *config.Config, st *store.Store, srv *web.Server, log *slog.
 	}
 	srv.SetEnabler(runner)
 	return runner, nil
+}
+
+// RefreshOnce is the desktop binary's closed-app one-shot refresh (issue
+// #144): the exec target behind the LaunchAgent's `-refresh` argument. It
+// opens the store, builds the SAME Runner the app's Enable/Refresh/auto-refresh
+// share — through the bundledResolver, so the fire exports with the bundled
+// toolchain exactly as an in-app click would — runs one waited-to-completion
+// pass over the Enabled sources, and exits. No server, no window, no tray:
+// nothing resident.
+func RefreshOnce(ctx context.Context, cfg *config.Config, log *slog.Logger) (int, error) {
+	st, err := store.Open(filepath.Join(cfg.DataDir, store.DBFileName))
+	if err != nil {
+		return 0, err
+	}
+	defer st.Close()
+	return onboardsvc.RefreshOnce(ctx, cfg, st, bundledResolver{}, log)
 }
 
 // bundledResolver resolves each source's exporter through the bundled toolchain,

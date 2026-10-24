@@ -132,6 +132,55 @@
   {{end}}
 {{end}}
 
+{{/* autorefresh_card (issue #144): background auto-refresh cadence and the
+     closed-app agent toggle, replacing "edit providers.refresh_interval in
+     your config file and restart". The select writes
+     providers.refresh_interval through the save seam, and the live scheduler
+     re-arms on save — no restart. The agent row renders only where a
+     closed-app registration exists (macOS launchd); elsewhere the in-process
+     cadence is the whole story. The form posts through the same
+     privileged-POST gate as every settings mutation. */}}
+{{define "autorefresh_card"}}
+  {{if .AutoRefreshAvailable}}
+    {{if eq .AutoRefreshResult "ok"}}
+        {{template "status_banner" dict "variant" "success" "title" "Auto-refresh saved." "body" "The new schedule is active now — no restart needed."}}
+    {{else if eq .AutoRefreshResult "error"}}
+        {{template "status_banner" dict "variant" "error" "title" "Could not save auto-refresh." "body" "Nothing changed. Check the schedule and the closed-app toggle, then try again."}}
+    {{end}}
+    <section class="status-card stack-gap-4" aria-labelledby="settings-autorefresh-heading">
+      <h2 id="settings-autorefresh-heading" class="status-card-title">Background auto-refresh</h2>
+      <p class="status-note">Enabled sources re-run export + incremental import on this
+        schedule, adding only what is new. Changes apply immediately — no restart.</p>
+      <form method="post" action="/settings/autorefresh" class="stack-gap-3">
+        <input type="hidden" name="setup_token" value="{{.SetupToken}}">
+        <label class="flex items-center gap-3" for="autorefresh-interval">
+          Refresh every
+          <select id="autorefresh-interval" name="interval">
+            <option value="0s"{{if eq .AutoRefreshCadence "0s"}} selected{{end}}>Off</option>
+            <option value="1h"{{if eq .AutoRefreshCadence "1h0m0s"}} selected{{end}}>1 hour</option>
+            <option value="6h"{{if eq .AutoRefreshCadence "6h0m0s"}} selected{{end}}>6 hours (default)</option>
+            <option value="12h"{{if eq .AutoRefreshCadence "12h0m0s"}} selected{{end}}>12 hours</option>
+            <option value="24h"{{if eq .AutoRefreshCadence "24h0m0s"}} selected{{end}}>1 day</option>
+            <option value="168h"{{if eq .AutoRefreshCadence "168h0m0s"}} selected{{end}}>1 week</option>
+            {{if and (ne .AutoRefreshCadence "0s") (ne .AutoRefreshCadence "1h0m0s") (ne .AutoRefreshCadence "6h0m0s") (ne .AutoRefreshCadence "12h0m0s") (ne .AutoRefreshCadence "24h0m0s") (ne .AutoRefreshCadence "168h0m0s")}}
+            <option value="{{.AutoRefreshCadence}}" selected>{{.AutoRefreshCadence}} (custom from config)</option>
+            {{end}}
+          </select>
+        </label>
+        {{if .AutoRefreshAgentAvailable}}
+        <label class="flex items-center gap-3" for="autorefresh-agent">
+          <input id="autorefresh-agent" type="checkbox" name="agent" value="on"{{if .AutoRefreshAgentEnabled}} checked{{end}}>
+          Keep refreshing while the app is closed
+        </label>
+        <p class="status-note">Registers a per-user login item that runs the same refresh on
+          schedule; turning auto-refresh off removes it.</p>
+        {{end}}
+        <button type="submit" class="setup-btn">Save schedule</button>
+      </form>
+    </section>
+  {{end}}
+{{end}}
+
 {{/* settings_content is the boosted-swap unit (SPEC-0008 REQ-0008-006, the
      *_content pattern): <title> keeps history entries titled; the define owns
      <main id="main-content"> so partial responses carry no shell.
@@ -165,6 +214,7 @@
 
     {{template "mcp_connect_card" .}}
     {{template "autostart_card" .}}
+    {{template "autorefresh_card" .}}
 
     {{/* Device sync (SPEC-0014 REQ "Pairing via Device ID and QR"): the QR and
          manual code carry this node's PUBLIC Syncthing device ID + folder

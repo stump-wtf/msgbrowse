@@ -30,10 +30,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/joestump/msgbrowse/internal/autorefresh"
 	"github.com/joestump/msgbrowse/internal/config"
 	"github.com/joestump/msgbrowse/internal/embed"
 	"github.com/joestump/msgbrowse/internal/facts"
 	"github.com/joestump/msgbrowse/internal/journal"
+	"github.com/joestump/msgbrowse/internal/launchdagent"
 	"github.com/joestump/msgbrowse/internal/llm"
 	"github.com/joestump/msgbrowse/internal/mcp"
 	"github.com/joestump/msgbrowse/internal/onboard"
@@ -232,9 +234,25 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger, opts ...Op
 
 	// Background provider auto-refresh (replaces the retired "Refresh all
 	// sources" button): re-import each Enabled source's delta on the configured
-	// cadence. No-op when disabled (providers.refresh_interval <= 0); drains
+	// cadence. Parks when disabled (providers.refresh_interval <= 0); drains
 	// with the Start context.
 	go srv.StartAutoRefresh(ctx, cfg.Providers.RefreshInterval)
+
+	// The Settings card's save seam (issue #144): writes providers.refresh_interval,
+	// re-arms the scheduler above without a restart, and registers/unregisters the
+	// macOS LaunchAgent that keeps refreshing while the app is closed. The agent
+	// execs THIS app binary with -refresh, so a closed-app fire runs the identical
+	// pipeline through the bundled toolchain — never $PATH.
+	var agentArgs []string
+	if exe, err := os.Executable(); err == nil {
+		agentArgs = []string{exe, "-refresh"}
+	}
+	srv.SetAutoRefresher(&autorefresh.Applier{
+		ConfigPath: func() (string, error) { return llmConfigSavePath(cfg) },
+		Scheduler:  srv,
+		Agent:      launchdagent.New(),
+		AgentArgs:  agentArgs,
+	})
 
 	// One live LLM provider for the whole app (issue #191): the MCP server
 	// and the Settings → LLM tab share this holder, so a save on the tab
