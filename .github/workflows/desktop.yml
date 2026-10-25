@@ -123,7 +123,7 @@ env:
   # .github/toolchain/exporter-requirements.txt and installed with
   # `pip install --require-hashes`; a spec bumped without regenerating that
   # lock fails scripts/check-toolchain-pins.sh.
-  SIGNAL_EXPORT_SPEC: "signal-export==3.8.3"
+  SIGNAL_EXPORT_SPEC: "signal-export==3.9.3"
   WHATSAPP_EXPORT_SPEC: "whatsapp-chat-exporter[all]==0.13.1"
   EXPORTER_REQUIREMENTS: ".github/toolchain/exporter-requirements.txt"
   # pip itself is reinstalled into the bundle, so it is digest-pinned too —
