@@ -10,9 +10,11 @@
 # download without a digest check, kept a malformed digest, or drifted a version
 # pin away from the hash lock that installs it.
 #
-# Scope: explicit curl/wget file fetches in .github/workflows/*.yml. Setup
-# actions and package managers carry their own integrity story; the Python
-# closure is covered by the lock rather than by this scan.
+# Scope: explicit curl/wget file fetches in .github/workflows/*.yml, plus the
+# direct pins inside the venv lock. Setup actions and package managers carry
+# their own integrity story, and pip verifies the lock's transitive closure at
+# install time; what this scan adds is that each direct pin's recorded digests
+# are the ones PyPI actually publishes for that version (#553).
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "$0")/.." > /dev/null && pwd)"
@@ -20,7 +22,9 @@ workflows="$root/.github/workflows"
 lock="$root/.github/toolchain/exporter-requirements.txt"
 desktop="$workflows/desktop.yml"
 status=0
+warnings=0
 
+detail() { echo "check-toolchain-pins: warning: $*"; warnings=$((warnings + 1)); }
 note() { echo "check-toolchain-pins: $*"; status=1; }
 
 # 1. Every explicit download is digest-verified inside the same step: a curl in
@@ -113,9 +117,71 @@ if [ -f "$desktop" ] && [ -f "$lock" ]; then
       *) note "${desktop#"$root"/}:$lineno: pip install reads a requirements file without --require-hashes" ;;
     esac
   done < <(grep -nE 'pip["]?[[:space:]]+install' "$desktop" | grep -E -- '[[:space:]]-r[[:space:]]' | cut -d: -f1 || true)
+
+  # 6. The digests recorded for the workflow's direct pins must be the ones PyPI
+  # publishes for those exact versions. Checks 3 and 4 only prove that a hash is
+  # present and that the lock pins the version the workflow names, which is the
+  # exact hole a Renovate pip-requirements bump slips through: it rewrites the
+  # version line and leaves the --hash of the release it replaced (#552, repaired
+  # by hand in bfa2fc7). Only a proven mismatch fails: a lookup that cannot be
+  # made (no curl, an offline runner, an HTTP error) is a warning, because pip's
+  # own --require-hashes pass still verifies every artifact before it is sealed
+  # into the app, and an outage on pypi.org should not turn an unrelated PR red.
+  crosschecked=0
+  if command -v curl > /dev/null 2>&1; then
+    pypi_base="${PYPI_JSON_BASE_URL:-https://pypi.org/pypi}"
+    pypi_timeout="${PYPI_FETCH_TIMEOUT:-20}"
+    for spec in $(sed -nE 's/^[[:space:]]*(SIGNAL_EXPORT_SPEC|WHATSAPP_EXPORT_SPEC):[[:space:]]*"([^"]*)".*/\2/p' "$desktop"); do
+      case "$spec" in
+        *==*) ;;
+        *) continue ;;
+      esac
+      base="${spec%%==*}"
+      base="${base%%[*}"
+      version="${spec#*==}"
+      recorded="$(awk -v want="$base==$version" '
+        /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^]]*\])?==/ {
+          line = $1; sub(/\[.*\]/, "", line); wanted = (line == want)
+        }
+        wanted && /--hash=sha256:/ { sub(/^.*--hash=sha256:/, ""); print }
+      ' "$lock")"
+      # A pin with no recorded hash at all is already failed by check 3.
+      [ -n "$recorded" ] || continue
+      # PyPI's JSON API is addressed by the PEP 503 name: lowercased, with every
+      # run of -_. collapsed to a single dash.
+      path="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]' | tr '_.-' '-' | sed -E 's/-{2,}/-/g')"
+      body="$(mktemp)"
+      if ! curl -fsSL --max-time "$pypi_timeout" -o "$body" \
+        "$pypi_base/$path/$version/json" > /dev/null 2>&1; then
+        rm -f "$body"
+        detail "could not read $pypi_base/$path/$version/json: $base==$version was not cross-checked"
+        continue
+      fi
+      published="$(grep -oE '"sha256"[[:space:]]*:[[:space:]]*"[0-9a-f]{64}"' "$body" \
+        | grep -oE '[0-9a-f]{64}' || true)"
+      rm -f "$body"
+      if [ -z "$published" ]; then
+        detail "PyPI published no sha256 digest for $base==$version: the lock was not cross-checked for it"
+        continue
+      fi
+      crosschecked=$((crosschecked + 1))
+      matched=0
+      for recorded_hash in $recorded; do
+        if printf '%s\n' "$published" | grep -qxF "$recorded_hash"; then
+          matched=1
+          break
+        fi
+      done
+      [ "$matched" -eq 1 ] || note "${lock#"$root"/}: no --hash of $base==$version matches any digest PyPI publishes for that version (a stale hash left behind by a bump?)"
+    done
+  else
+    detail "curl is missing: the lock's direct pins were not cross-checked against PyPI"
+  fi
 fi
 
 if [ "$status" -eq 0 ]; then
-  echo "check-toolchain-pins: ok ($(grep -c -- '--hash=sha256:' "$lock" 2>/dev/null || echo 0) hashes in the venv lock; every workflow download digest-checked)"
+  caveat=""
+  [ "$warnings" -eq 0 ] || caveat="; $warnings lookup warning(s) above"
+  echo "check-toolchain-pins: ok ($(grep -c -- '--hash=sha256:' "$lock" 2>/dev/null || echo 0) hashes in the venv lock; every workflow download digest-checked; ${crosschecked:-0} direct pins cross-checked against PyPI$caveat)"
 fi
 exit "$status"
