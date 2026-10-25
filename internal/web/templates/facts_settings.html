@@ -15,10 +15,10 @@
      its facts section over an empty set forever. The contact page links HERE
      rather than restating any of this.
 
-     facts_settings_content is the boosted-swap unit (SPEC-0008 REQ-0008-006);
+     facts_settings_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits swap_title in front, #79);
      hx-history="false" keeps the per-session setup token out of htmx's
      localStorage history cache. */}}
-{{define "facts_settings_content"}}<title>{{.Title}}</title>
+{{define "facts_settings_content"}}
     <main id="main-content" class="flex-1" tabindex="0" hx-history="false">
   <div class="px-6 lg:px-8 py-8 max-w-4xl stack-gap-5">
     <h1 class="screen-h1">Settings</h1>

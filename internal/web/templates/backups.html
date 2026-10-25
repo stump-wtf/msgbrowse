@@ -1,13 +1,12 @@
 {{define "backups"}}{{template "page_start" .}}{{template "backups_content" .}}{{template "page_end" .}}{{end}}
 
-{{/* backups_content is the boosted-swap unit (SPEC-0008 REQ-0008-006): <title>
-     keeps history entries titled; the define owns <main id="main-content"> so
+{{/* backups_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits swap_title in front of it, #79); the define owns <main id="main-content"> so
      partial responses carry no shell.
 
      The Backups tab (ADR-0026 / SPEC-0026): msgbrowse-owned snapshots —
      Create, Prune, and Restore from the tab — plus the read-only external
      .snapshots inventory (ADR-0010 §5: never opened or decrypted). */}}
-{{define "backups_content"}}<title>{{.Title}}</title>
+{{define "backups_content"}}
     <main id="main-content" class="flex-1" tabindex="0">
   <div class="px-6 lg:px-8 py-8 max-w-4xl stack-gap-5">
     <h1 class="screen-h1">Settings</h1>

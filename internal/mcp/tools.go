@@ -150,7 +150,7 @@ func (s *Server) searchMessages(ctx context.Context, _ *mcpsdk.CallToolRequest, 
 	}
 
 	// Keyword half (always available).
-	fts, err := s.store.SearchMessages(ctx, store.SearchOptions{
+	fts, _, err := s.store.SearchMessages(ctx, store.SearchOptions{
 		Query: in.Query, ConversationID: convID, Source: in.Source, Sender: in.Sender,
 		StartUnix: dayStart(in.Start), EndUnix: dayEnd(in.End), Limit: limit,
 	})

@@ -1,7 +1,6 @@
 {{define "llmsettings"}}{{template "page_start" .}}{{template "llmsettings_content" .}}{{template "page_end" .}}{{end}}
 
-{{/* llmsettings_content is the boosted-swap unit (SPEC-0008 REQ-0008-006, the
-     *_content pattern): <title> keeps history entries titled; the define owns
+{{/* llmsettings_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006, the *_content pattern; render() emits swap_title in front, #79); the define owns
      <main id="main-content"> so partial responses carry no shell.
 
      The Settings → LLM tab (issue #191): Base URL, Embed model, Facts model
@@ -14,7 +13,7 @@
      form POST through the identical handler. All feedback states are
      fixed-enum banners; the echoed field values pass through html/template
      escaping like everything else. */}}
-{{define "llmsettings_content"}}<title>{{.Title}}</title>
+{{define "llmsettings_content"}}
     {{/* hx-history="false": the save form carries a live per-session setup
          token (the privileged-POST gate), which must not be snapshotted into
          htmx's localStorage history cache — the same opt-out the Settings

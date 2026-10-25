@@ -25,6 +25,9 @@ func TestBuiltCSSContainment(t *testing.T) {
 		".conv-item{content-visibility:auto;contain-intrinsic-size:auto 52px}",
 		// Transcript rows + system events: skip off-screen, reserve ~2.2rem.
 		".msg-row,.sys-event{content-visibility:auto;contain-intrinsic-size:auto 2.2rem}",
+		// Media-bearing rows (#84 via #79): a thumbnail-sized reservation so
+		// deep scrollbar geometry does not drift until they render.
+		".msg-row:has(.msg-attachments){contain-intrinsic-size:auto 15rem}",
 		// Jump-to-context targets render immediately (server-set .target and
 		// URL-fragment :target) so anchors + the flash keep working.
 		".msg-row.target,.sys-event.target,.msg-row:target,.sys-event:target{content-visibility:visible}",

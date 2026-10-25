@@ -67,7 +67,7 @@ type Store interface {
 	GetContext(ctx context.Context, messageID int64, window int) ([]store.MessageView, error)
 	MessageConversationID(ctx context.Context, messageID int64) (int64, bool, error)
 	TogglePinned(ctx context.Context, convID int64) (bool, error)
-	SearchMessages(ctx context.Context, opts store.SearchOptions) ([]store.SearchHit, error)
+	SearchMessages(ctx context.Context, opts store.SearchOptions) ([]store.SearchHit, bool, error)
 	CountMedia(ctx context.Context, f store.GalleryFilter) (store.MediaCounts, error)
 	ListAttachments(ctx context.Context, kind string, f store.GalleryFilter, cursorTSUnix, cursorID int64) (*store.MediaPage, error)
 	ListLinks(ctx context.Context, f store.GalleryFilter, cur store.LinkCursor) (*store.LinkPage, error)

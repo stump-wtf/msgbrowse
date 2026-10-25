@@ -517,6 +517,13 @@ func (s *Server) renderPinToggle(w http.ResponseWriter, r *http.Request, id int6
 		return
 	}
 	var buf bytes.Buffer
+	// The history title half, emitted here because conversation_content no
+	// longer carries a <title> of its own (#79) and HX-Push-Url below records
+	// this response's title for the pushed /c/{id} entry.
+	if err := s.tmpl.ExecuteTemplate(&buf, "swap_title", base); err != nil {
+		s.serverError(w, err)
+		return
+	}
 	err = s.tmpl.ExecuteTemplate(&buf, "conversation_content", conversationData{
 		baseData: base,
 		Active:   active,
@@ -752,19 +759,28 @@ func (s *Server) signalSnapshotsDirExists() bool {
 // never produces a half-written response.
 //
 // HTMX boosted navigations (HX-Request: true, not a history restore) get only
-// the page's *_content define — <title> + <main id="main-content"> — instead
-// of the full document (SPEC-0008 REQ-0008-006). htmx swaps the <main> via
-// hx-select="#main-content" and lifts the <title> into history. Fragment
+// the page's swap_title + *_content define — <title> + <main id="main-content">
+// — instead of the full document (SPEC-0008 REQ-0008-006). htmx swaps the <main>
+// via hx-select="#main-content" and lifts the <title> into history. The title
+// is emitted by render(), not carried inside *_content, so full documents carry
+// only the <head> title (#79). Fragment
 // templates without a *_content sibling (message_list, search_results) render
 // unchanged, so the infinite-scroll and live-search contracts are untouched.
 // Everything still flows through the same html/template escaping.
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, data any) {
+	var buf bytes.Buffer
 	if isPartialRequest(r) {
 		if content := name + "_content"; s.tmpl.Lookup(content) != nil {
 			name = content
+			// The swap unit's title half: *_content defines carry no <title>
+			// of their own (a full document would then hold an inert second
+			// one — #79), so emit the history title here instead.
+			if err := s.tmpl.ExecuteTemplate(&buf, "swap_title", data); err != nil {
+				s.serverError(w, err)
+				return
+			}
 		}
 	}
-	var buf bytes.Buffer
 	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		s.serverError(w, err)
 		return

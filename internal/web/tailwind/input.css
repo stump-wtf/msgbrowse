@@ -1167,6 +1167,13 @@ a.meta-chip:hover {
   content-visibility: auto;
   contain-intrinsic-size: auto 2.2rem;
 }
+/* Media-bearing rows break the 2.2rem estimate (image thumbs are ~220px),
+   so deep scrollbar geometry and anchor landings drift until they render
+   (#84, landed via #79). Give rows carrying attachments a thumbnail-sized
+   intrinsic height; plain rows keep the cheap estimate. */
+.msg-row:has(.msg-attachments) {
+  contain-intrinsic-size: auto 15rem;
+}
 /* Jump-to-context target rows render immediately (see caveat above). The
    :target selector also keeps any future fragment-driven UI (e.g. the
    .lightbox:target pattern) working inside contained rows. */

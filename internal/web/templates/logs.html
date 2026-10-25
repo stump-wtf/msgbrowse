@@ -1,7 +1,6 @@
 {{define "logs"}}{{template "page_start" .}}{{template "logs_content" .}}{{template "page_end" .}}{{end}}
 
-{{/* logs_content is the boosted-swap unit (SPEC-0008 REQ-0008-006): <title> keeps
-     history entries titled; the define owns <main id="main-content"> so partial
+{{/* logs_content is the boosted-swap body half of the boosted swap (SPEC-0008 REQ-0008-006; render() emits swap_title in front, #79); the define owns <main id="main-content"> so partial
      responses carry no shell.
 
      Logs viewer (issue #151): the diagnostic surface reached from Settings. One
@@ -16,7 +15,7 @@
      the region self-polls /logs?fragment=entries and swaps itself (CSP-safe: htmx
      attributes only, no inline scripts/styles). State is conveyed as a text badge
      + status line, never color alone. */}}
-{{define "logs_content"}}<title>{{.Title}}</title>
+{{define "logs_content"}}
     <main id="main-content" class="flex-1" tabindex="0">
   <div class="px-6 lg:px-8 py-8 max-w-4xl stack-gap-5">
     {{/* Logs renders inside the Settings shell (issue #163): shared h1 +

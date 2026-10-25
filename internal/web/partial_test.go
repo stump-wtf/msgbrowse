@@ -130,6 +130,15 @@ func TestPartialVsFullPerRoute(t *testing.T) {
 					t.Errorf("full document missing %q", want)
 				}
 			}
+			// #79: the one <title> is the one in <head> — *_content defines no
+			// longer leak an inert body title into the full document, and the
+			// partial response still leads with the history title.
+			if n := strings.Count(fbody, "<title>"); n != 1 {
+				t.Errorf("full document has %d <title>, want exactly 1", n)
+			}
+			if !strings.HasPrefix(strings.TrimSpace(pbody), "<title>") {
+				t.Errorf("partial must lead with the swap_title <title>")
+			}
 			// The partial must be a strict subset situation: dramatically smaller
 			// than the full document on every route (it drops the whole shell).
 			if len(pbody) >= len(fbody) {
