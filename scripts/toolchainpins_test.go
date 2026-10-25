@@ -307,8 +307,8 @@ func TestUnknownVersionWarnsInsteadOfFailing(t *testing.T) {
 	}
 }
 
-// The other half of #553: Renovate must stop opening PRs against the hash lock
-// at all, so the rule that excludes it is load-bearing and not a comment.
+// The other half of #553: Renovate must stop opening PRs that cannot merge, and
+// the version is recorded twice, so both exclusions are load-bearing.
 func TestRenovateIsNotLeftManagingTheHashLock(t *testing.T) {
 	blob, err := os.ReadFile(filepath.Join("..", "renovate.json"))
 	if err != nil {
@@ -318,23 +318,51 @@ func TestRenovateIsNotLeftManagingTheHashLock(t *testing.T) {
 		PackageRules []struct {
 			MatchManagers  []string `json:"matchManagers"`
 			MatchFileNames []string `json:"matchFileNames"`
+			MatchDepNames  []string `json:"matchDepNames"`
 			Enabled        *bool    `json:"enabled"`
 		} `json:"packageRules"`
 	}
 	if err := json.Unmarshal(blob, &config); err != nil {
 		t.Fatalf("renovate.json does not parse: %v", err)
 	}
-	for _, rule := range config.PackageRules {
-		if rule.Enabled != nil && *rule.Enabled {
-			continue
-		}
-		if containsString(rule.MatchManagers, "pip_requirements") &&
-			containsString(rule.MatchFileNames, ".github/toolchain/**") {
-			return
-		}
+	type ruleMatch = struct {
+		MatchManagers  []string `json:"matchManagers"`
+		MatchFileNames []string `json:"matchFileNames"`
+		MatchDepNames  []string `json:"matchDepNames"`
+		Enabled        *bool    `json:"enabled"`
 	}
-	t.Error("no packageRule disables the pip_requirements manager for .github/toolchain; " +
-		"a bump there would arrive with the previous release's hash (#553)")
+	disabled := func(match func(rule ruleMatch) bool) bool {
+		for _, rule := range config.PackageRules {
+			if rule.Enabled != nil && *rule.Enabled {
+				continue
+			}
+			if match(rule) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Every line of the generated lock carries a hash, so none of them is
+	// Renovate's to bump.
+	if !disabled(func(rule ruleMatch) bool {
+		return containsString(rule.MatchManagers, "pip_requirements") &&
+			containsString(rule.MatchFileNames, ".github/toolchain/**")
+	}) {
+		t.Error("no packageRule disables the pip_requirements manager for .github/toolchain; " +
+			"a bump there would arrive with the previous release's hash (#553)")
+	}
+
+	// PR #552 also retouched the direct pin in desktop.yml, so a file-scoped
+	// exclusion on its own would leave Renovate opening PRs that bump a spec the
+	// lock does not carry.
+	if !disabled(func(rule ruleMatch) bool {
+		return containsString(rule.MatchDepNames, "signal-export") &&
+			containsString(rule.MatchDepNames, "whatsapp-chat-exporter")
+	}) {
+		t.Error("no packageRule excludes signal-export and whatsapp-chat-exporter by name; " +
+			"the workflow's direct pin would keep drifting from the lock (#553)")
+	}
 }
 
 func containsString(haystack []string, needle string) bool {
