@@ -99,19 +99,44 @@ env:
   # versions are knowable (ADR-0020 "reproducible"). Bump deliberately, then
   # re-verify the in-CI version probe below still passes.
   #
+  # Every version pin here carries a sha256 too, and the download step that
+  # fetches it verifies the digest BEFORE the artifact is extracted, run or
+  # bundled (ADR-0020 "pinned, hash-verified sources in CI", #140). A version
+  # pin alone only proves the download came back with the name we asked for:
+  # a replaced or tampered release asset at the same version would otherwise be
+  # sealed inside the signed .app. Digests are per-arch because the Python and
+  # imessage-exporter assets are arch-specific; bump a version and its digest
+  # (and the venv lock, below) together.
+  #
   # python-build-standalone (astral-sh): the `install_only` tarball extracts to
   # a relocatable `python/` dir with bin/python3. macos-latest is Apple Silicon,
   # so the arm64 build is pinned; a universal (arm64+x86_64) Python bundle for a
   # truly universal .app is the owner-gated follow-up tracked alongside signing.
   PBS_RELEASE: "20260623"
   PBS_PYTHON: "3.12.13"
+  PBS_SHA256_AARCH64: "3724aa4dafb5f7b6c2cf98e89914e4248dc6bd2fe40407df4a2d73de99615f16"
+  PBS_SHA256_X86_64: "7c57fdd1fa675190093700eb0d8e7117e1f9eae7c30a46dea5f8d5266bcfc791"
   # signal-export console command is `sigexport` (Typer CLI, supports
   # --version); whatsapp-chat-exporter is `wtsexporter` (argparse, --help only).
-  # Pinned pip specs installed into the bundled venv.
+  # Pinned pip specs installed into the bundled venv. Version pinning alone is
+  # not content pinning, so the whole resolved closure is hash-locked in
+  # .github/toolchain/exporter-requirements.txt and installed with
+  # `pip install --require-hashes`; a spec bumped without regenerating that
+  # lock fails scripts/check-toolchain-pins.sh.
   SIGNAL_EXPORT_SPEC: "signal-export==3.8.3"
   WHATSAPP_EXPORT_SPEC: "whatsapp-chat-exporter[all]==0.13.0"
+  EXPORTER_REQUIREMENTS: ".github/toolchain/exporter-requirements.txt"
+  # pip itself is reinstalled into the bundle, so it is digest-pinned too —
+  # otherwise the tool doing the installing would be fetched unverified. The
+  # digest is the platform-independent wheel's: if pip ever fell back to an
+  # sdist, --require-hashes would reject it rather than build something we did
+  # not pin.
+  PIP_VERSION: "24.3.1"
+  PIP_SHA256: "3790624780082365f47549d032f3770eeb2b1e8bd1f7b2e02dace1afa361b4ed"
   # imessage-exporter (ReagentX) native macOS binary release.
   IMESSAGE_EXPORTER_VERSION: "4.2.0"
+  IMESSAGE_EXPORTER_SHA256_AARCH64: "d3c09effb096dabac2979652f37182cf305969c1a5ef2fbad8850929ab02e502"
+  IMESSAGE_EXPORTER_SHA256_X86_64: "d67a7876c098d49a9dd88040e7b20ecc64f7e7943bc0f9f6b6caae336d99685e"
 
   # --- Bundled Syncthing sync engine (ADR-0021 / SPEC-0014) -------------------
   # Syncthing is the device-sync transfer engine, bundled and supervised like
@@ -150,6 +175,12 @@ jobs:
         working-directory: cmd/msgbrowse-desktop
     steps:
       - uses: actions/checkout@v4
+
+      # Fail before the long build if a bundled download lost its digest pin, or
+      # if a version pin and the venv hash lock disagree (#140).
+      - name: Check bundled toolchain pins
+        working-directory: ${{ github.workspace }}
+        run: ./scripts/check-toolchain-pins.sh
 
       # check-latest so release artifacts pick up Go patch releases (stdlib
       # security fixes land there — see security.yml).
@@ -221,15 +252,21 @@ jobs:
 
           # macos-latest is arm64; pick the matching install_only tarball. (A
           # universal Python — both arches lipo'd — is the owner-gated follow-up.)
+          # Each arch has its own asset, so each carries its own digest; the :?
+          # guard makes an arch branch added without a pin fail here rather than
+          # shipping an unverified interpreter.
           case "$(uname -m)" in
-            arm64) PBS_ARCH="aarch64" ;;
-            x86_64) PBS_ARCH="x86_64" ;;
+            arm64)  PBS_ARCH="aarch64"; PBS_SHA256="${PBS_SHA256_AARCH64:-}" ;;
+            x86_64) PBS_ARCH="x86_64";  PBS_SHA256="${PBS_SHA256_X86_64:-}" ;;
             *) echo "unsupported runner arch $(uname -m)"; exit 1 ;;
           esac
+          : "${PBS_SHA256:?no sha256 pinned for python-build-standalone $PBS_ARCH}"
           TARBALL="cpython-${PBS_PYTHON}+${PBS_RELEASE}-${PBS_ARCH}-apple-darwin-install_only.tar.gz"
           URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}/${TARBALL}"
           echo "Downloading $URL"
           curl -fL --retry 3 -o /tmp/python.tar.gz "$URL"
+          # Verify before extracting: an extracted tarball is already on disk.
+          echo "${PBS_SHA256}  /tmp/python.tar.gz" | shasum -a 256 -c -
           # The install_only tarball extracts a top-level `python/` dir.
           tar -xzf /tmp/python.tar.gz -C "$TOOLS"
           test -x "$TOOLS/python/bin/python3" || { echo "bundled python missing"; exit 1; }
@@ -242,9 +279,13 @@ jobs:
 
           # --copies so the venv holds real files (no symlinks into the runner's
           # filesystem that would dangle on the user's Mac). pip is pinned inside.
+          # Both installs are hash-verified (#140): pip first, so the resolver
+          # doing the work is itself the pinned artifact, then the whole
+          # dependency closure from the committed lock.
           "$PY" -m venv --copies "$TOOLS/venv"
-          "$TOOLS/venv/bin/python" -m pip install --upgrade "pip==24.3.1"
-          "$TOOLS/venv/bin/python" -m pip install "$SIGNAL_EXPORT_SPEC" "$WHATSAPP_EXPORT_SPEC"
+          printf 'pip==%s --hash=sha256:%s\n' "$PIP_VERSION" "$PIP_SHA256" > /tmp/pip-pin.txt
+          "$TOOLS/venv/bin/python" -m pip install --upgrade --require-hashes -r /tmp/pip-pin.txt
+          "$TOOLS/venv/bin/python" -m pip install --require-hashes -r "$GITHUB_WORKSPACE/$EXPORTER_REQUIREMENTS"
 
           # Relocation: a venv created on the runner hardcodes the runner's
           # absolute interpreter path in every console-script shebang and in
@@ -289,14 +330,16 @@ jobs:
           set -euo pipefail
           TOOLS="build/bin/msgbrowse.app/Contents/Resources/tools"
           case "$(uname -m)" in
-            arm64) IE_ARCH="aarch64" ;;
-            x86_64) IE_ARCH="x86_64" ;;
+            arm64)  IE_ARCH="aarch64"; IE_SHA256="${IMESSAGE_EXPORTER_SHA256_AARCH64:-}" ;;
+            x86_64) IE_ARCH="x86_64";  IE_SHA256="${IMESSAGE_EXPORTER_SHA256_X86_64:-}" ;;
             *) echo "unsupported runner arch $(uname -m)"; exit 1 ;;
           esac
+          : "${IE_SHA256:?no sha256 pinned for imessage-exporter $IE_ARCH}"
           ASSET="imessage-exporter-${IE_ARCH}-apple-darwin"
           URL="https://github.com/ReagentX/imessage-exporter/releases/download/${IMESSAGE_EXPORTER_VERSION}/${ASSET}"
           echo "Downloading $URL"
           curl -fL --retry 3 -o "$TOOLS/imessage-exporter" "$URL"
+          echo "${IE_SHA256}  $TOOLS/imessage-exporter" | shasum -a 256 -c -
           chmod +x "$TOOLS/imessage-exporter"
 
       # --- Bundle Syncthing (ADR-0021 / SPEC-0014) ------------------------------
