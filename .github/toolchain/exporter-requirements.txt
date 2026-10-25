@@ -416,7 +416,7 @@ webencodings==0.6.1 \
     --hash=sha256:565f9ad031c702dae404e27a099e3e09186a3ab1b9520f06d215502b651fd910 \
     --hash=sha256:7fab6269c8bf237c657876b52058ccb182e861518d1c695c1a9aaa8c1c105d5b
     # via bleach
-whatsapp-chat-exporter==0.13.0 \
+whatsapp-chat-exporter==0.13.1 \
     --hash=sha256:0da1cd22601e7b75805f793cb650be5b4b59c9083991045cba705149dd572b04 \
     --hash=sha256:bf1395eccf5af65d04e5133537f1ec77e42e9350617029495209d71ac1ecf1cd
     # via the workflow env pins
