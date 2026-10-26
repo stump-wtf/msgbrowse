@@ -41,6 +41,15 @@
       ],
       "matchDepNames": ["signal-export", "whatsapp-chat-exporter"],
       "enabled": false
+    },
+    {
+      "description": [
+        "Wails majors are a framework rewrite, not a dependency bump: the desktop app is written against the v2 API (app bootstrap, bindings, events), and the one Renovate PR that proposed v2.17.0 -> v3.0.0 (#556) only added the unused v3 module alongside v2 — a change that neither upgrades anything nor builds as a migration, so it was closed rather than merged.",
+        "A v2 -> v3 migration, if it is wanted, is tracked source work that starts from a sized issue, never from a Renovate PR. Until that decision is made, major updates for the wails family are off limits; minor and patch bumps of v2 stay mechanical and keep flowing."
+      ],
+      "matchPackageNames": ["github.com/wailsapp/wails/v2", "github.com/wailsapp/wails/v3"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }
