@@ -142,6 +142,44 @@ func SaveAutoRefresh(path string, interval time.Duration) error {
 	return atomicWrite(path, out)
 }
 
+// SaveDeviceSync merges device_sync.enabled into the YAML config file at path,
+// creating the file (and its directory) if absent (issue #180). It writes only
+// that key: device_sync.syncthing_bin, device_sync.listen_addr,
+// device_sync.device_name and every unrelated key round-trip verbatim, so
+// turning the feature on from Settings never silently resets a bring-your-own
+// engine path or a tuned listener address. As with the other save-backs the
+// write is atomic.
+func SaveDeviceSync(path string, enabled bool) error {
+	doc := map[string]any{}
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := yaml.Unmarshal(b, &doc); err != nil {
+			return fmt.Errorf("parse existing config %q: %w", path, err)
+		}
+		if doc == nil {
+			doc = map[string]any{}
+		}
+	case os.IsNotExist(err):
+		// No file yet: create one holding only the device_sync block below.
+	default:
+		return fmt.Errorf("read config %q: %w", path, err)
+	}
+
+	syncBlock, ok := doc["device_sync"].(map[string]any)
+	if !ok || syncBlock == nil {
+		syncBlock = map[string]any{}
+	}
+	syncBlock["enabled"] = enabled
+	doc["device_sync"] = syncBlock
+
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	return atomicWrite(path, out)
+}
+
 // atomicWrite lands data at path via a same-directory temp file + rename, so
 // readers only ever see the old or the complete new file. The temp file is
 // created 0600 (os.CreateTemp's mode) — the config can carry paths and, if a

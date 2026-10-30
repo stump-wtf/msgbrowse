@@ -289,3 +289,96 @@ func TestSaveAutoRefreshRoundTrip(t *testing.T) {
 		t.Errorf("loaded interval = %v, want 6h", cfg.Providers.RefreshInterval)
 	}
 }
+
+// TestSaveDeviceSyncRoundTrip (issue #180): the Settings Enable control
+// persists only device_sync.enabled. An existing engine path, listener address
+// or device name must survive the toggle untouched, since silently resetting
+// them would be a worse config than the one the user wrote by hand.
+func TestSaveDeviceSyncRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	seed := "llm:\n  base_url: http://x/v1\ndevice_sync:\n  enabled: false\n  syncthing_bin: /opt/syncthing/syncthing\n  listen_addr: \"0.0.0.0:8384\"\n  device_name: kitchen-mac\n"
+	if err := os.WriteFile(path, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveDeviceSync(path, true); err != nil {
+		t.Fatalf("SaveDeviceSync: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	llmBlk, _ := doc["llm"].(map[string]any)
+	if llmBlk == nil || llmBlk["base_url"] != "http://x/v1" {
+		t.Errorf("llm block lost: %v", doc)
+	}
+	ds, _ := doc["device_sync"].(map[string]any)
+	if ds == nil || ds["enabled"] != true {
+		t.Fatalf("device_sync = %v, want enabled true", ds)
+	}
+	if ds["syncthing_bin"] != "/opt/syncthing/syncthing" || ds["listen_addr"] != "0.0.0.0:8384" || ds["device_name"] != "kitchen-mac" {
+		t.Errorf("device_sync siblings changed: %v", ds)
+	}
+
+	// Turning it back off rewrites only the one key.
+	if err := SaveDeviceSync(path, false); err != nil {
+		t.Fatalf("SaveDeviceSync off: %v", err)
+	}
+	b, _ = os.ReadFile(path)
+	doc = map[string]any{}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	ds, _ = doc["device_sync"].(map[string]any)
+	if ds == nil || ds["enabled"] != false || ds["device_name"] != "kitchen-mac" {
+		t.Errorf("after off: device_sync = %v", ds)
+	}
+
+	// A fresh file gets only the device_sync block, and it round-trips through
+	// Load the way the shell reads it at startup.
+	fresh := filepath.Join(t.TempDir(), "nested", "config.yaml")
+	if err := SaveDeviceSync(fresh, true); err != nil {
+		t.Fatalf("SaveDeviceSync fresh: %v", err)
+	}
+	b, _ = os.ReadFile(fresh)
+	doc = map[string]any{}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc) != 1 {
+		t.Errorf("fresh file keys = %v, want device_sync only", doc)
+	}
+	v, err := Load(fresh)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cfg, err := Unmarshal(v)
+	if err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if !cfg.DeviceSync.Enabled {
+		t.Error("loaded config has device sync disabled, want enabled")
+	}
+}
+
+// TestSaveDeviceSyncRejectsMalformedExisting matches the other save-backs: an
+// unparseable file is never overwritten by a toggle.
+func TestSaveDeviceSyncRejectsMalformedExisting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("{not yaml: ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveDeviceSync(path, true); err == nil {
+		t.Fatal("SaveDeviceSync accepted a malformed config file")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "{not yaml: [" {
+		t.Errorf("original file was modified: %q", b)
+	}
+}

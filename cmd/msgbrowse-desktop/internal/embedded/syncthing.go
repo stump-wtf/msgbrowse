@@ -42,26 +42,35 @@ import (
 // device-sync feature; the web UI renders the Device sync surface accordingly.
 const deviceSyncCompiledIn = true
 
-// wireDeviceSync starts the device-sync stack (when device_sync.enabled) and
-// wires its pairing manager, status/roles monitor, and Logs event feed into the
-// web server, returning a handle the embedded server drains on Close. With sync
-// disabled it returns a nil handle. This is the seam embedded.go calls;
-// syncthing_stub.go is the no-op version for builds without the tag.
-func wireDeviceSync(ctx context.Context, srv *web.Server, cfg *config.Config, st *store.Store, runner *onboard.Runner, log *slog.Logger) (deviceSyncHandle, error) {
-	sup, err := startDeviceSync(ctx, cfg, st, runner, log)
-	if err != nil {
-		return nil, err
+// wireDeviceSync wires the device-sync seams into the web server and brings the
+// engine up when device_sync.enabled says it should already be running. It
+// returns the controller embedded.go drains on Close, which is also the
+// Settings Enable/Disable seam (web.DeviceSyncToggler), so the feature stops
+// needing a relaunch to switch on (issue #180). The seams are wired whether or
+// not an engine starts: the control has to exist precisely when none is
+// running. This is the seam embedded.go calls; syncthing_stub.go is the no-op
+// version for builds without the tag.
+func wireDeviceSync(ctx context.Context, srv *web.Server, cfg *config.Config, st *store.Store, runner *onboard.Runner, log *slog.Logger, configPath func() (string, error)) (deviceSyncHandle, error) {
+	ctrl := newDeviceSyncController(ctx, cfg, st, runner, log, configPath)
+	// Wire the /settings pairing section, the status/roles monitor, the Logs
+	// event feed (#158 SPEC-0014 REQ "Status and Doctor Surfacing") and the
+	// Enable control (#180) before anything starts. None of these may be rewired
+	// while serving, so the controller is the seam and the engine behind it is
+	// what comes and goes.
+	srv.SetPairingSource(ctrl)
+	srv.SetSyncMonitor(ctrl)
+	srv.SetSyncNotes(ctrl.notesSnapshot)
+	srv.SetDeviceSyncToggler(ctrl)
+	if !cfg.DeviceSync.Enabled {
+		return ctrl, nil
 	}
-	if sup == nil {
-		return nil, nil
+	// A launch-time start failure is surfaced and not fatal: the app keeps
+	// serving with sync off (SPEC-0014 REQ "Error Handling Standards"), and the
+	// Settings control is now the retry that relaunching used to be.
+	if err := ctrl.start(); err != nil {
+		log.Error("device sync failed to start; continuing without sync", "error", err)
 	}
-	// Wire the /settings pairing section, the status/roles monitor, and the
-	// Logs event feed to the live engine (#158 SPEC-0014 REQ "Status and Doctor
-	// Surfacing").
-	srv.SetPairingSource(sup.Manager)
-	srv.SetSyncMonitor(sup.Manager)
-	srv.SetSyncNotes(sup.Notes.Snapshot)
-	return sup, nil
+	return ctrl, nil
 }
 
 // Drain waits for the supervised Syncthing child's SIGTERM→grace shutdown AND

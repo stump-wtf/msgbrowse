@@ -22,7 +22,11 @@ const deviceSyncCompiledIn = false
 
 // wireDeviceSync is the no-op seam for builds without the `devicesync` tag: it
 // starts nothing and returns a nil handle, so embedded.go's serve and drain
-// paths are identical whether or not the feature is compiled in.
-func wireDeviceSync(_ context.Context, _ *web.Server, _ *config.Config, _ *store.Store, _ *onboard.Runner, _ *slog.Logger) (deviceSyncHandle, error) {
+// paths are identical whether or not the feature is compiled in. Returning nil
+// is also what leaves POST /settings/devicesync unregistered and the Enable
+// control off the page (issue #180): a binary that cannot run the engine offers
+// no button that could fail. deviceSyncCompiledIn=false already hides the whole
+// section.
+func wireDeviceSync(_ context.Context, _ *web.Server, _ *config.Config, _ *store.Store, _ *onboard.Runner, _ *slog.Logger, _ func() (string, error)) (deviceSyncHandle, error) {
 	return nil, nil
 }

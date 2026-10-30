@@ -222,10 +222,36 @@
          flows until both have (SPEC-0014 §Trust Model).
 
          The whole section is gated on DeviceSyncFeature — the `devicesync` build
-         tag. Release builds omit the feature, so nothing here renders. */}}
+         tag. Release builds omit the feature, so nothing here renders: a binary
+         that cannot run the sync engine shows no Device sync control at all
+         rather than one that would do nothing. ADR-0021 keeps the feature out of
+         release builds, so advertising it there would promise a sync that can
+         never start. */}}
     {{- if .DeviceSyncFeature}}
     <section class="status-card stack-gap-4" aria-labelledby="settings-pairing-heading">
       <h2 id="settings-pairing-heading" class="status-card-title">Device sync</h2>
+      {{- if .DeviceSyncToggleAvailable}}
+      {{/* The Enable/Disable control (issue #180): one POST writes
+           device_sync.enabled and starts or drains the supervised engine, so
+           pairing stops telling the user to edit a file and relaunch. Rendered
+           only where a shell can actually start the engine; the states below
+           fall back to the config-file instructions otherwise. */}}
+        {{- if eq .DeviceSyncResult "ok"}}
+        {{template "status_banner" dict "variant" "success" "title" "Device sync updated." "body" "The change applies now. No restart needed."}}
+        {{- else if eq .DeviceSyncResult "error"}}
+        {{template "status_banner" dict "variant" "error" "title" "Device sync did not change." "body" "The sync engine state is unchanged. See Logs for details, then try again."}}
+        {{- end}}
+      <form method="post" action="/settings/devicesync" class="flex items-center gap-3">
+        <input type="hidden" name="setup_token" value="{{.SetupToken}}">
+        <input type="hidden" name="enabled" value="{{if .DeviceSyncEnabled}}off{{else}}on{{end}}">
+        <button type="submit" class="btn{{if .DeviceSyncEnabled}} btn-secondary{{end}}">
+          {{if .DeviceSyncEnabled}}Disable device sync{{else}}Enable device sync{{end}}
+        </button>
+        <span class="status-note">
+          {{if .DeviceSyncEnabled}}On. The sync engine runs now{{else}}Off. Nothing syncs to another device{{end}}
+        </span>
+      </form>
+      {{- end}}
       {{- if .UnpairResult}}
       {{/* Post-redirect banner from the unpair POST (#158): the same
            fixed-enum PRG contract as the pair banner below. */}}
@@ -236,7 +262,7 @@
         {{- else if eq .UnpairResult "unknown"}}
         {{template "status_banner" dict "variant" "info" "title" "That device is not paired." "body" "It may already have been unpaired; the list below is current."}}
         {{- else if eq .UnpairResult "unavailable"}}
-        {{template "status_banner" dict "variant" "error" "title" "Device sync is not running." "body" "Enable device sync and restart, then try again."}}
+        {{template "status_banner" dict "variant" "error" "title" "Device sync is not running." "body" "Turn device sync on with the control above, then try again."}}
         {{- else}}
         {{template "status_banner" dict "variant" "error" "title" "Unpairing did not fully complete." "body" "The device was removed from this node's registry, but the sync engine did not accept the change — sync to it stops at the next engine start. See Logs for details."}}
         {{- end}}
@@ -251,7 +277,7 @@
         {{- else if eq .PairResult "self"}}
         {{template "status_banner" dict "variant" "warning" "title" "That is this device's own ID." "body" "Paste the code shown on the <em>other</em> device instead."}}
         {{- else if eq .PairResult "unavailable"}}
-        {{template "status_banner" dict "variant" "error" "title" "Device sync is not running." "body" "Enable device sync and restart, then pair again."}}
+        {{template "status_banner" dict "variant" "error" "title" "Device sync is not running." "body" "Turn device sync on with the control above, then pair again."}}
         {{- else}}
         {{template "status_banner" dict "variant" "error" "title" "Pairing failed." "body" "The sync engine did not accept the change — see Logs for details and try again."}}
         {{- end}}
@@ -388,24 +414,34 @@
       </div>
       {{- else if .DeviceSyncEnabled}}
       {{/* Enabled but the engine has not reported its device ID (still
-           starting, or failed — see Logs). The page renders complete. */}}
+           starting, or failed - see Logs). The page renders complete, and
+           where the shell can restart the engine from this page it says so
+           instead of sending the user to relaunch (issue #180). */}}
       <div class="notice-card">
         <p class="link-card-title">The sync engine is not running.</p>
-        <p class="link-card-sub">Device sync is enabled, but the bundled sync engine has not reported
-          its device ID yet. If this persists, check Logs and restart the app.</p>
+        <p class="link-card-sub">Device sync is on, but the sync engine has not reported
+          its device ID yet. If this persists, check Logs.{{if .DeviceSyncToggleAvailable}} Turning
+          device sync off and on again restarts the engine, with no need to quit the app.{{else}} Restart
+          the app to try again.{{end}}</p>
       </div>
       {{- else}}
-      {{/* Device sync disabled (the default): enable instructions instead of a
-           QR, so the page renders complete with device sync entirely absent. */}}
+      {{/* Device sync disabled (the default): the Enable control above is the
+           way in, so the section asks for no config edit. Where no control is
+           wired (a build that cannot start the engine itself) the file really
+           is the lever, and the instructions say so. */}}
       <div class="notice-card">
         <p class="link-card-title">Device sync is not enabled.</p>
         <p class="link-card-sub">Pairing lets another msgbrowse device mirror this archive — the
           archive files sync peer-to-peer on your LAN and each device builds its own database. It is
-          strictly opt-in: enable it in your config file, then restart.</p>
-      </div>
-      <div class="copy-block">
-        <pre class="copy-pre"><code>device_sync:
+          strictly opt-in.{{if .DeviceSyncToggleAvailable}} Use Enable device sync above: it saves the
+          setting and starts the sync engine right away, no restart.{{else}} Enable it in your config
+          file, then restart.{{end}}</p>
+        {{- if not .DeviceSyncToggleAvailable}}
+        <div class="copy-block">
+          <pre class="copy-pre"><code>device_sync:
   enabled: true</code></pre>
+        </div>
+        {{- end}}
       </div>
       {{- end}}
     </section>

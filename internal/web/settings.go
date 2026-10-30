@@ -99,8 +99,10 @@ type settingsData struct {
 	// MCPAddCommand is the equivalent `claude mcp add` one-liner
 	// (internal/mcp.ClaudeMCPAddCommand).
 	MCPAddCommand string
-	// DeviceSyncEnabled mirrors config device_sync.enabled: false renders the
-	// enable-instructions state, true without a payload renders the
+	// DeviceSyncEnabled is the LIVE device-sync state: where the shell wired a
+	// runtime control it is the engine's answer, otherwise the config file's
+	// value read at startup. false renders the enable-instructions (or, in the
+	// shell, the Enable control) state, true without a payload renders the
 	// engine-not-ready state.
 	DeviceSyncEnabled bool
 	// DeviceSyncFeature gates the entire Device sync section: false (the default
@@ -154,6 +156,14 @@ type settingsData struct {
 	AutoRefreshAgentEnabled   bool
 	// AutoRefreshResult is the post-redirect banner state: "ok" | "error".
 	AutoRefreshResult string
+	// DeviceSyncToggleAvailable gates the Device sync Enable/Disable control
+	// (issue #180): true only where a shell wired a runtime control that can
+	// start the engine. Elsewhere the section keeps its config-file
+	// instructions, which remain the truth for that build.
+	DeviceSyncToggleAvailable bool
+	// DeviceSyncResult is the post-redirect banner state after the toggle
+	// POST: "ok" | "error", the same fixed-enum contract as PairResult.
+	DeviceSyncResult string
 }
 
 // settingsPairing is the pairing section's data while the engine is running.
@@ -237,8 +247,17 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		MCPEndpointURL:    endpoint,
 		MCPConfigJSON:     mcp.ClientConfigJSON(endpoint),
 		MCPAddCommand:     mcp.ClaudeMCPAddCommand(endpoint),
-		DeviceSyncEnabled: s.deviceSyncEnabled,
+		DeviceSyncEnabled: s.deviceSyncOn(),
 		DeviceSyncFeature: s.deviceSyncFeature,
+	}
+	// The Enable control exists only where starting the engine is something
+	// this build can actually do (issue #180); the state it shows is the
+	// engine's live answer, not the value the file carried at launch.
+	if s.deviceSyncToggler != nil {
+		data.DeviceSyncToggleAvailable = true
+	}
+	if ds := r.URL.Query().Get("devicesync"); deviceSyncToggleResultStates[ds] {
+		data.DeviceSyncResult = ds
 	}
 	if pr := r.URL.Query().Get("pair"); pairResultStates[pr] {
 		data.PairResult = pr
@@ -337,10 +356,12 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		data.SetupToken = tok
 	}
-	// The launch-at-login and auto-refresh forms (issues #430/#144) post
-	// through the same gate, so either needs a live token even when device
-	// sync (the pairing source above) is off — mint one independently.
-	if (s.autostart != nil || s.autoRefresher != nil) && data.SetupToken == "" {
+	// The launch-at-login, auto-refresh and device-sync toggle forms (issues
+	// #430/#144/#180) post through the same gate, so any one of them needs a
+	// live token even when device sync's pairing source is absent. That absent
+	// state is exactly where the Enable control appears, so the token is minted
+	// independently of it.
+	if (s.autostart != nil || s.autoRefresher != nil || s.deviceSyncToggler != nil) && data.SetupToken == "" {
 		tok, err := s.setupTokens.mint()
 		if err != nil {
 			s.serverError(w, err)
@@ -470,6 +491,10 @@ func (s *Server) handleDevicePair(w http.ResponseWriter, r *http.Request) {
 		s.redirectPairResult(w, r, "self")
 	case errors.Is(err, devices.ErrInvalidSyncPayload):
 		s.redirectPairResult(w, r, "invalid")
+	case errors.Is(err, ErrSyncNotRunning):
+		// The pairing source is wired for the whole session (issue #180), so an
+		// engine that is stopped answers here instead of the seam being nil.
+		s.redirectPairResult(w, r, "unavailable")
 	default:
 		s.log.Error("device pairing failed", "error", err)
 		s.redirectPairResult(w, r, "error")
@@ -530,6 +555,8 @@ func (s *Server) handleDeviceUnpair(w http.ResponseWriter, r *http.Request) {
 		s.redirectUnpairResult(w, r, "ok")
 	case errors.Is(err, devices.ErrUnknownSyncPeer):
 		s.redirectUnpairResult(w, r, "unknown")
+	case errors.Is(err, ErrSyncNotRunning):
+		s.redirectUnpairResult(w, r, "unavailable")
 	default:
 		s.log.Error("device unpair failed", "error", err)
 		s.redirectUnpairResult(w, r, "error")

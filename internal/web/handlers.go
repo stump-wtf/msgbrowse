@@ -733,7 +733,7 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request) {
 		baseData:          base,
 		ArchiveHUD:        archiveHUD(convCount, base.TotalMessages, newest, "mb-4"),
 		Run:               run,
-		DeviceSyncEnabled: s.deviceSyncEnabled,
+		DeviceSyncEnabled: s.deviceSyncOn(),
 		DeviceSyncFeature: s.deviceSyncFeature,
 		Sync:              s.syncStatusSnapshot(ctx),
 	}

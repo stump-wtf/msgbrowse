@@ -83,6 +83,12 @@ restart it with backoff if it exits unexpectedly while sync remains enabled.
 - **WHEN** the desktop app quits while device sync is enabled and Syncthing is running
 - **THEN** msgbrowse signals the Syncthing child, waits for it to exit, and leaves no orphaned Syncthing process.
 
+#### Scenario: Switching device sync from Settings needs no restart
+
+- **WHEN** the user turns device sync on (or off) from the desktop app's Settings screen
+- **THEN** msgbrowse persists the setting and starts (or cleanly stops and drains) the supervised Syncthing child as part of that same action, with no app restart, and no screen tells the user to edit a config file or relaunch
+- **AND IF** the engine cannot be started, the setting is still saved, the screen reports device sync as off with the reason in Logs, and pairing reports that the engine is not running rather than implying a relaunch would help
+
 ### Requirement: msgbrowse-Owned Config Generation
 
 msgbrowse MUST generate and own Syncthing's configuration through its REST API:

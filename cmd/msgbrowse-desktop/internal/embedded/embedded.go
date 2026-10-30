@@ -304,12 +304,14 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger, opts ...Op
 	// Device sync (ADR-0021) is gated behind the `devicesync` build tag and is
 	// NOT compiled into release binaries. wireDeviceSync is the real wiring
 	// under the tag (engine + pairing manager + status/roles monitor +
-	// folder-watch worker, all wired into the web server) and a no-op stub
-	// without it; deviceSyncCompiledIn tells the web UI whether to render the
-	// Device sync surface. A sync-engine failure is logged and the app keeps
-	// serving (SPEC-0014 REQ "Error Handling Standards").
+	// folder-watch worker, all wired into the web server, plus the Settings
+	// Enable control, #180) and a no-op stub without it; deviceSyncCompiledIn
+	// tells the web UI whether to render the Device sync surface. A
+	// sync-engine failure is logged and the app keeps serving, with the feature
+	// left off and switchable from Settings (SPEC-0014 REQ "Error Handling
+	// Standards").
 	srv.SetDeviceSyncFeature(deviceSyncCompiledIn)
-	sup, err := wireDeviceSync(ctx, srv, cfg, st, onboardRunner, log)
+	sup, err := wireDeviceSync(ctx, srv, cfg, st, onboardRunner, log, func() (string, error) { return llmConfigSavePath(cfg) })
 	if err != nil {
 		log.Error("device sync failed to start; continuing without sync", "error", err)
 		sup = nil

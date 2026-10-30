@@ -237,6 +237,13 @@ type Server struct {
 	// removes the platform agent. Wired via SetAutoRefresher; nil renders no
 	// card and leaves POST /settings/autorefresh unregistered.
 	autoRefresher AutoRefresher
+	// deviceSyncToggler is the desktop shell's device-sync runtime control
+	// (issue #180): an Enable click persists device_sync.enabled and starts or
+	// stops the supervised engine in one request. Wired via
+	// SetDeviceSyncToggler by the tagged desktop build only; nil (browser mode,
+	// or a release binary without the feature) renders no control and leaves
+	// POST /settings/devicesync unregistered.
+	deviceSyncToggler DeviceSyncToggler
 	// auto carries the scheduler's live cadence; autoWake wakes its loop when
 	// SetAutoRefresh changes it (issue #144, "no restart to apply").
 	auto     autoRefreshState
@@ -690,6 +697,12 @@ func (s *Server) routes() http.Handler {
 	// never has.
 	if s.autoRefresher != nil {
 		mux.HandleFunc("POST /settings/autorefresh", s.handleAutoRefresh)
+	}
+	// Device sync Enable/Disable (issue #180): same registration-only-when-wired
+	// contract, since only a shell that can start the engine gets the route, so
+	// browser mode keeps its config-file instructions instead of a dead button.
+	if s.deviceSyncToggler != nil {
+		mux.HandleFunc("POST /settings/devicesync", s.handleDeviceSyncToggle)
 	}
 
 	// Unknown routes render the styled error page (audit F7, 2026-09-05)
