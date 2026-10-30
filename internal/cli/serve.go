@@ -96,7 +96,7 @@ func newServeCommand() *cobra.Command {
 				agentArgs = []string{exe, "refresh"}
 			}
 			srv.SetAutoRefresher(&autorefresh.Applier{
-				ConfigPath: func() (string, error) { return llmConfigSavePath(cfg) },
+				ConfigPath: func() (string, error) { return configSavePath(cfg) },
 				Scheduler:  srv,
 				Agent:      launchdagent.New(),
 				AgentArgs:  agentArgs,

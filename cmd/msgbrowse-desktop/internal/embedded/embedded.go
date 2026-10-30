@@ -248,7 +248,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger, opts ...Op
 		agentArgs = []string{exe, "-refresh"}
 	}
 	srv.SetAutoRefresher(&autorefresh.Applier{
-		ConfigPath: func() (string, error) { return llmConfigSavePath(cfg) },
+		ConfigPath: func() (string, error) { return configSavePath(cfg) },
 		Scheduler:  srv,
 		Agent:      launchdagent.New(),
 		AgentArgs:  agentArgs,
@@ -311,7 +311,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger, opts ...Op
 	// left off and switchable from Settings (SPEC-0014 REQ "Error Handling
 	// Standards").
 	srv.SetDeviceSyncFeature(deviceSyncCompiledIn)
-	sup, err := wireDeviceSync(ctx, srv, cfg, st, onboardRunner, log, func() (string, error) { return llmConfigSavePath(cfg) })
+	sup, err := wireDeviceSync(ctx, srv, cfg, st, onboardRunner, log, func() (string, error) { return configSavePath(cfg) })
 	if err != nil {
 		log.Error("device sync failed to start; continuing without sync", "error", err)
 		sup = nil
@@ -362,13 +362,13 @@ func newLLMHolder(cfg *config.Config) *llm.Holder {
 	})
 }
 
-// llmConfigSavePath resolves where the Settings → LLM tab persists (#191):
+// configSavePath resolves where the Settings → LLM tab persists (#191):
 // the config file this process actually loaded (recorded by config.Unmarshal
 // in cfg.SourceFile), else the desktop-appropriate default —
 // <UserConfigDir>/msgbrowse/config.yaml, the same location the resolved data
 // dir anchors under. config.Load searches that directory too, so a config
 // file created here is found again on the next launch.
-func llmConfigSavePath(cfg *config.Config) (string, error) {
+func configSavePath(cfg *config.Config) (string, error) {
 	if cfg.SourceFile != "" {
 		return cfg.SourceFile, nil
 	}
@@ -386,7 +386,7 @@ func llmConfigSavePath(cfg *config.Config) (string, error) {
 // (Option A — a desktop user has no handy env var).
 func newLLMApplier(cfg *config.Config, holder *llm.Holder) *llm.Applier {
 	return llm.NewApplier(holder, cfg.LLM.Timeout, func(s llm.Settings) error {
-		path, err := llmConfigSavePath(cfg)
+		path, err := configSavePath(cfg)
 		if err != nil {
 			return err
 		}

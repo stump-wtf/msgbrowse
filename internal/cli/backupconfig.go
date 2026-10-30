@@ -35,7 +35,7 @@ func (a *backupApplier) CurrentBackups() (string, config.RetentionConfig) {
 // the in-memory config, and swaps the live manager. Nothing is swapped when
 // persistence fails.
 func (a *backupApplier) ApplyBackups(dir string, retention config.RetentionConfig) error {
-	path, err := llmConfigSavePath(a.cfg)
+	path, err := configSavePath(a.cfg)
 	if err != nil {
 		return err
 	}

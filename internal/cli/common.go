@@ -71,12 +71,12 @@ func newLLMHolder(cfg *config.Config) *llm.Holder {
 // the effective key is env-provided and must not be persisted to config.
 const llmAPIKeyEnvVar = "MSGBROWSE_LLM_API_KEY"
 
-// llmConfigSavePath resolves where the Settings → LLM tab persists (#191):
+// configSavePath resolves where the Settings → LLM tab persists (#191):
 // the config file this process actually loaded, else the standard per-user
 // location config.Load searches ($HOME/.config/msgbrowse/config.yaml) so the
 // created file is found on the next start. Never "." (cwd-dependent) and
 // never /etc (root-owned).
-func llmConfigSavePath(cfg *config.Config) (string, error) {
+func configSavePath(cfg *config.Config) (string, error) {
 	if cfg.SourceFile != "" {
 		return cfg.SourceFile, nil
 	}
@@ -94,7 +94,7 @@ func llmConfigSavePath(cfg *config.Config) (string, error) {
 // env var).
 func newLLMApplier(cfg *config.Config, holder *llm.Holder) *llm.Applier {
 	return llm.NewApplier(holder, cfg.LLM.Timeout, func(s llm.Settings) error {
-		path, err := llmConfigSavePath(cfg)
+		path, err := configSavePath(cfg)
 		if err != nil {
 			return err
 		}
