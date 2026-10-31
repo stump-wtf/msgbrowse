@@ -111,6 +111,11 @@ NOT bypass, spoof, or attempt to work around any OS consent gate.
 - **WHEN** the user tries to enable iMessage but the app lacks Full Disk Access to `~/Library/Messages/chat.db`
 - **THEN** the card enters Needs-permission, shows the Full Disk Access guidance with a deep link to the exact System Settings pane and a Recheck action, and the export never silently fails or produces an empty archive.
 
+#### Scenario: Recheck re-probes a source whose last import failed on permissions
+
+- **WHEN** an already-enabled source's last import failed on a missing OS consent grant, and the user follows the guidance card's Recheck step
+- **THEN** the live permission probe is re-run and outranks the source's presence in the archive, so the card stays in Needs-permission while the probe still fails, and enters Enabled once the probe passes or a later Enable or Refresh succeeds.
+
 ### Requirement: One-click enable and import per source
 
 Each Setup card MUST offer a single **Enable** action that, for a source in the

@@ -18,11 +18,13 @@ package web
 
 import (
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"time"
 
 	"github.com/joestump/msgbrowse/internal/devsync"
+	"github.com/joestump/msgbrowse/internal/onboard"
 	"github.com/joestump/msgbrowse/internal/setup"
 	"github.com/joestump/msgbrowse/internal/source"
 	"github.com/joestump/msgbrowse/internal/store"
@@ -259,6 +261,12 @@ func (s *Server) lastSyncTimes(ctx context.Context) map[string]time.Time {
 // imported on another run/machine, and — issue #149 — a fresh import proves
 // access was granted, so the stale "Needs permission" badge must not win).
 //
+// The one exception is a source whose last recorded job failure was
+// permission-shaped (issue #183): there the live probe outranks store-presence,
+// because the guidance that failure rendered ends with "click Recheck", and an
+// Enabled answer from a button that probed nothing would send the user back to
+// the next failing Refresh.
+//
 // present is the set of sources with conversations in the store (store-presence);
 // it is the primary Enabled signal so a just-imported source reads Enabled even
 // while its live OS-permission probe would still report Needed. counts is the
@@ -301,6 +309,19 @@ func (s *Server) setupCardFor(det setup.Detector, src, token string, present map
 	}
 
 	if present[src] || s.sourceConfigured(src) {
+		// Probe-result precedence over store-presence, in this one state only
+		// (issue #183): the archive is imported, so store-presence alone would read
+		// the card Enabled, yet the last job for this source failed on a missing OS
+		// consent grant and the guidance it rendered points back at Recheck. Keep
+		// the Needs-permission card while the live probe still fails; the moment it
+		// passes — or a later Enable/Refresh succeeds and clears the flag —
+		// store-presence wins again, which is the #149 behaviour.
+		if s.permissionFlaggedFailure(src) && probeSource(det, src).State == setup.PermissionNeeded {
+			flagged := s.permissionGuidanceCard(src, token, false)
+			flagged.LastSynced = card.LastSynced
+			flagged.HasLastSynced = card.HasLastSynced
+			return flagged
+		}
 		card.State = setupStateEnabled
 		card.StateLabel = "Enabled"
 		card.Detail = "This source is enabled and its archive is imported."
@@ -356,6 +377,23 @@ func detectSource(det setup.Detector, src string) setup.Detection {
 	default:
 		return setup.Detection{Source: src, State: setup.NotDetected}
 	}
+}
+
+// permissionFlaggedFailure reports whether the last recorded job for src ended in
+// a permission-shaped failure — an export that died on a missing OS consent grant
+// (onboard.ErrPermissionDenied, issue #174). The job record is the only place that
+// flag lives: Runner.Status keeps a source's terminal Progress until the next
+// Enable/Refresh overwrites it, so a later successful job clears the flag by
+// itself and there is no extra state to track or reset.
+func (s *Server) permissionFlaggedFailure(src string) bool {
+	if s.enabler == nil {
+		return false
+	}
+	prog, ok := s.enabler.Status(src)
+	if !ok {
+		return false
+	}
+	return prog.Phase == onboard.PhaseFailed && errors.Is(prog.Err, onboard.ErrPermissionDenied)
 }
 
 // probeSource runs the source-appropriate OS-permission probe.

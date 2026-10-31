@@ -248,7 +248,7 @@ func (s *Server) renderProgress(w http.ResponseWriter, r *http.Request, src stri
 		// failure falls back to the failed progress line.
 		data.PermissionDenied = true
 		if cardTok, err := s.setupTokens.mint(); err == nil {
-			if oob, err := s.renderOOB("setup_card", s.permissionGuidanceCard(src, cardTok)); err == nil {
+			if oob, err := s.renderOOB("setup_card", s.permissionGuidanceCard(src, cardTok, true)); err == nil {
 				data.CardOOB = oob
 			} else {
 				s.log.Warn("setup: could not render permission-guidance card after failed export", "error", err)
@@ -313,15 +313,18 @@ func (s *Server) renderOOB(name string, data any) (template.HTML, error) {
 
 // permissionGuidanceCard builds the forced Needs-permission card for a source
 // whose export job just failed with a permission-shaped error (issue #174). It
-// bypasses setupCardFor deliberately: store-presence would render the source
-// Enabled (issue #149) even though the export just proved the OS grant no
-// longer applies, so the failure path forces the guidance state for this swap.
-// The guidance is the existing per-source content (setup.GuidanceFor) with the
-// stale-grant sentence added for the Full Disk Access sources — reused, never
-// re-derived — and the card carries the modal's Recheck affordance as on any
-// Needs-permission render. Every field is server-composed from the fixed source
-// enum; nothing here is request-derived.
-func (s *Server) permissionGuidanceCard(src, token string) setupCard {
+// bypasses setupCardFor's store-presence shortcut: presence would render the
+// source Enabled (issue #149) even though the export just proved the OS grant no
+// longer applies, so this renders the guidance state directly. The guidance is
+// the existing per-source content (setup.GuidanceFor) with the stale-grant
+// sentence added for the Full Disk Access sources — reused, never re-derived —
+// and the card carries the modal's Recheck affordance as on any Needs-permission
+// render. oob marks the card as an out-of-band swap target (the failure-path
+// swap); a plain render passes false, since the page and the Recheck fragment
+// both place the card in place. setupCardFor reuses it for the permission-flagged
+// Enabled source so both paths show the same guidance (#183). Every field is
+// server-composed from the fixed source enum; nothing here is request-derived.
+func (s *Server) permissionGuidanceCard(src, token string, oob bool) setupCard {
 	return setupCard{
 		Source:          src,
 		Label:           source.Label(src),
@@ -332,7 +335,7 @@ func (s *Server) permissionGuidanceCard(src, token string) setupCard {
 		Guidance:        setup.GuidanceForExportFailure(src),
 		EnableAvailable: s.enableAvailable(),
 		Token:           token,
-		SwapOOB:         true,
+		SwapOOB:         oob,
 	}
 }
 
