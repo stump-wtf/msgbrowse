@@ -54,8 +54,10 @@ func (s *Server) handleSetupRecheck(w http.ResponseWriter, r *http.Request) {
 	// resulting card fragment. The card is an <li> that hx-swap="outerHTML"
 	// replaces the existing card, so a grant that is now present flips the state
 	// (Needs-permission → Ready) and drops the guidance affordance. Store-presence
-	// still wins (issue #149): a source that already imported reads Enabled here
-	// too.
+	// wins for an already-imported source (issue #149) — except while its last job
+	// failure was permission-shaped, where this button is the guidance card's own
+	// retry step and must actually re-probe the grant (issue #183); setupCardFor
+	// applies that precedence so the Recheck swap and a page reload agree.
 	card := s.setupCardFor(s.detector(), src, token, s.sourcesPresent(r.Context()), s.sourceCounts(r.Context()), s.replicaSources(r.Context()), s.lastSyncTimes(r.Context()))
 	s.renderFragment(w, "setup_card", card)
 }
