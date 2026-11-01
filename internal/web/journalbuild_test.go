@@ -28,8 +28,9 @@ type fakeJournalBuilder struct {
 	rescored       int32
 	journalSeq     int32        // invocation counter shared by both job kinds
 	lastRescoreDay atomic.Value // string: day arg of the most recent RescoreDay
-	// callOrder records "journal" / "rescore" in invocation order; read only
-	// after the jobs complete, so no lock is needed.
+	// mu guards callOrder: appends land on the job goroutine while the test
+	// goroutine reads the slice.
+	mu        sync.Mutex
 	callOrder []string
 	// rescoreUnavailable simulates "no sentiment generation configured".
 	rescoreUnavailable atomic.Bool
@@ -52,13 +53,25 @@ func (f *fakeJournalBuilder) RunJournal(ctx context.Context, day string, regener
 	atomic.AddInt32(&f.started, 1)
 	f.lastDay.Store(day)
 	f.lastRegn.Store(regenerate)
+	f.mu.Lock()
 	f.callOrder = append(f.callOrder, "journal")
+	f.mu.Unlock()
 	<-f.release
 	f.finished.Done()
 	return nil
 }
 
 func (f *fakeJournalBuilder) starts() int { return int(atomic.LoadInt32(&f.started)) }
+
+// calls snapshots the recorded call order under the guard, so the test's
+// read does not run concurrently with the job goroutine's appends.
+func (f *fakeJournalBuilder) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.callOrder))
+	copy(out, f.callOrder)
+	return out
+}
 
 // rescoreErr is the failure the sentiment-failure test injects.
 type rescoreErr struct{}
@@ -596,12 +609,20 @@ func (f *fakeJournalBuilder) RescoreDay(ctx context.Context, day string) error {
 	if f.rescoreFails.Load() {
 		atomic.AddInt32(&f.rescored, 1)
 		f.lastRescoreDay.Store(day)
+		f.mu.Lock()
 		f.callOrder = append(f.callOrder, "rescore")
+		f.mu.Unlock()
+		// Signal like the success path: the attempt happened, and a test that
+		// waits on it needs an edge past the append that a failed job
+		// otherwise never provides.
+		f.finished.Done()
 		return rescoreErr{}
 	}
 	atomic.AddInt32(&f.rescored, 1)
 	f.lastRescoreDay.Store(day)
+	f.mu.Lock()
 	f.callOrder = append(f.callOrder, "rescore")
+	f.mu.Unlock()
 	<-f.release
 	f.finished.Done()
 	return nil
@@ -625,8 +646,9 @@ func TestJournalRefreshRescoresDay(t *testing.T) {
 	if fb.starts() != 1 || atomic.LoadInt32(&fb.rescored) != 1 {
 		t.Fatalf("digest starts=%d rescores=%d; want 1 and 1", fb.starts(), fb.rescored)
 	}
-	if len(fb.callOrder) != 2 || fb.callOrder[0] != "journal" || fb.callOrder[1] != "rescore" {
-		t.Fatalf("call order = %v, want [journal rescore]", fb.callOrder)
+	co := fb.calls()
+	if len(co) != 2 || co[0] != "journal" || co[1] != "rescore" {
+		t.Fatalf("call order = %v, want [journal rescore]", co)
 	}
 	if !strings.Contains(rec.Body.String(), "sentiment scores will replace themselves") {
 		t.Error("banner must name both surfaces")
@@ -665,7 +687,7 @@ func TestJournalDigestSurvivesRescoreFailure(t *testing.T) {
 	srv, st, _ := newTestServer(t)
 	fb := newFakeJournalBuilder("test-chat", true)
 	fb.rescoreFails.Store(true)
-	fb.finished.Add(1)
+	fb.finished.Add(2) // digest + the rescore attempt (it signals even when it fails)
 	srv.SetJournalBuilder(fb)
 	seedJournalDay(t, st, "2026-06-02", 12, 12)
 
@@ -678,7 +700,7 @@ func TestJournalDigestSurvivesRescoreFailure(t *testing.T) {
 	if !contains(rec.Body.String(), "Rebuilding") {
 		t.Error("digest rebuild banner must render even though the rescore stage failed")
 	}
-	if atomic.LoadInt32(&fb.rescored) != 1 || len(fb.callOrder) != 2 {
-		t.Fatalf("rescore must still be attempted once: rescored=%d order=%v", fb.rescored, fb.callOrder)
+	if atomic.LoadInt32(&fb.rescored) != 1 || len(fb.calls()) != 2 {
+		t.Fatalf("rescore must still be attempted once: rescored=%d order=%v", fb.rescored, fb.calls())
 	}
 }
