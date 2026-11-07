@@ -167,7 +167,11 @@ func TestStatusIndexSingleFlight(t *testing.T) {
 	if first.Code != http.StatusOK {
 		t.Fatalf("first build status = %d", first.Code)
 	}
-	waitFor(t, func() bool { return srv.indexJobRunning() })
+	// Wait on the counter the assertion below reads. The handler raises the
+	// single-flight flag before spawning the goroutine, so waiting on
+	// srv.indexJobRunning() is satisfied before RunEmbed is necessarily
+	// reached, and the starts() check then races the goroutine it measures.
+	waitFor(t, func() bool { return fi.starts() == 1 })
 
 	// Second start while the first is in flight: coalesced.
 	second := indexPOST(t, srv, "/status/index", selfOrigin, mintToken(t, srv))
