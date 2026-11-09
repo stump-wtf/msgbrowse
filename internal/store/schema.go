@@ -6,7 +6,7 @@ import "context"
 // `user_version` pragma. On Open, the migrations runner brings any older
 // database forward to this version. Bump it and append a migration whenever the
 // schema changes.
-const schemaVersion = 24
+const schemaVersion = 25
 
 // SchemaVersion returns the schema revision this binary expects (and migrates a
 // database forward to on Open). Read-only callers — notably `msgbrowse doctor` —
@@ -63,6 +63,7 @@ var migrations = []string{
 	22: schemaV22,
 	23: schemaV23,
 	24: schemaV24,
+	25: schemaV25,
 }
 
 // schemaV1 is the initial Signal-only schema. It is preserved verbatim so a
@@ -1133,4 +1134,37 @@ CREATE TABLE IF NOT EXISTS spam_runs (
 // observation kept for repair, not a second key.
 const schemaV24 = `
 ALTER TABLE conversations ADD COLUMN handle TEXT NOT NULL DEFAULT '';
+`
+
+// Governing: ADR-0005 (iMessage txt parser), ADR-0036 (year-blocked archives)
+// Implements: issue #573 — one conversation spread over several files
+//
+// schemaV25 keys ingest_state per FILE instead of per conversation. The table
+// was written when every source produced exactly one file per conversation, so
+// conversation_id alone identified a row. An iMessage archive exported in
+// yearly blocks (archive/2024/<Chat>.txt, archive/2025/<Chat>.txt, and so on)
+// puts several files behind one conversation, and a single row can only remember
+// the last one written: the importer would treat the other years as unchanged,
+// or re-import them every run, and could not tell a newly added year from a
+// deleted one.
+//
+// The rebuild copies every row verbatim — a flat archive still has exactly one
+// file per conversation, so its rel_path still names it — and only widens the
+// key. It follows the schemaV2 rebuild shape (create, copy, drop, rename); the
+// migration runner already toggles foreign keys off for the duration.
+const schemaV25 = `
+CREATE TABLE ingest_state_new (
+    conversation_id  INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    rel_path         TEXT    NOT NULL,
+    mtime_unix       INTEGER NOT NULL,
+    size_bytes       INTEGER NOT NULL,
+    content_hash     TEXT    NOT NULL,
+    message_count    INTEGER NOT NULL,
+    last_ingested_at TEXT    NOT NULL,
+    PRIMARY KEY (conversation_id, rel_path)
+);
+INSERT INTO ingest_state_new (conversation_id, rel_path, mtime_unix, size_bytes, content_hash, message_count, last_ingested_at)
+    SELECT conversation_id, rel_path, mtime_unix, size_bytes, content_hash, message_count, last_ingested_at FROM ingest_state;
+DROP TABLE ingest_state;
+ALTER TABLE ingest_state_new RENAME TO ingest_state;
 `
