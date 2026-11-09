@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/joestump/msgbrowse/internal/contacts"
@@ -273,6 +274,11 @@ func (s *Store) UpsertConversationIdentity(ctx context.Context, source, name str
 
 // GetIngestState returns the stored state for a conversation, or (nil, nil) if
 // the conversation has never been ingested.
+//
+// Sources that write one file per conversation (Signal, WhatsApp, Telegram) have
+// exactly one row and this is the whole story. A conversation built from
+// several files (an iMessage year-blocked archive, ADR-0036) has one row per
+// file; use GetIngestStates there, since this returns just the first file.
 func (s *Store) GetIngestState(ctx context.Context, convID int64) (*IngestState, error) {
 	var (
 		st     IngestState
@@ -280,7 +286,7 @@ func (s *Store) GetIngestState(ctx context.Context, convID int64) (*IngestState,
 	)
 	err := s.db.QueryRowContext(ctx,
 		`SELECT conversation_id, rel_path, mtime_unix, size_bytes, content_hash, message_count, last_ingested_at
-		   FROM ingest_state WHERE conversation_id = ?`, convID).
+		   FROM ingest_state WHERE conversation_id = ? ORDER BY rel_path LIMIT 1`, convID).
 		Scan(&st.ConversationID, &st.RelPath, &st.MTimeUnix, &st.SizeBytes, &st.ContentHash, &st.MessageCount, &lastAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -292,14 +298,47 @@ func (s *Store) GetIngestState(ctx context.Context, convID int64) (*IngestState,
 	return &st, nil
 }
 
-// SetIngestState upserts the incremental bookkeeping for a conversation.
+// GetIngestStates returns one state row per file recorded for a conversation,
+// ordered by rel_path. Sources that write a single file per conversation get a
+// slice of one (or none), so callers can treat "never ingested" and "no files"
+// the same way.
+func (s *Store) GetIngestStates(ctx context.Context, convID int64) ([]IngestState, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT conversation_id, rel_path, mtime_unix, size_bytes, content_hash, message_count, last_ingested_at
+		   FROM ingest_state WHERE conversation_id = ? ORDER BY rel_path`, convID)
+	if err != nil {
+		return nil, fmt.Errorf("list ingest state: %w", err)
+	}
+	defer rows.Close()
+
+	var out []IngestState
+	for rows.Next() {
+		var (
+			st     IngestState
+			lastAt string
+		)
+		if err := rows.Scan(&st.ConversationID, &st.RelPath, &st.MTimeUnix, &st.SizeBytes,
+			&st.ContentHash, &st.MessageCount, &lastAt); err != nil {
+			return nil, fmt.Errorf("scan ingest state: %w", err)
+		}
+		st.LastIngestedAt, _ = time.Parse(time.RFC3339, lastAt)
+		out = append(out, st)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list ingest state: %w", err)
+	}
+	return out, nil
+}
+
+// SetIngestState upserts the incremental bookkeeping for one file of a
+// conversation. rel_path is part of the key (schemaV25), so a conversation
+// spread over several files keeps one row each.
 func (s *Store) SetIngestState(ctx context.Context, st IngestState) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO ingest_state
 		   (conversation_id, rel_path, mtime_unix, size_bytes, content_hash, message_count, last_ingested_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(conversation_id) DO UPDATE SET
-		   rel_path=excluded.rel_path,
+		 ON CONFLICT(conversation_id, rel_path) DO UPDATE SET
 		   mtime_unix=excluded.mtime_unix,
 		   size_bytes=excluded.size_bytes,
 		   content_hash=excluded.content_hash,
@@ -311,6 +350,35 @@ func (s *Store) SetIngestState(ctx context.Context, st IngestState) error {
 		return fmt.Errorf("set ingest state: %w", err)
 	}
 	return nil
+}
+
+// PruneIngestStates deletes the state rows recorded for a conversation whose
+// rel_path is not in keep, returning how many went. A year folder the user
+// deleted would otherwise stay in the table forever, and the importer would see
+// a file set that never matches disk and rebuild that conversation on every
+// run. keep is matched exactly against the stored rel_path.
+func (s *Store) PruneIngestStates(ctx context.Context, convID int64, keep []string) (int, error) {
+	if len(keep) == 0 {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM ingest_state WHERE conversation_id = ?`, convID)
+		if err != nil {
+			return 0, fmt.Errorf("prune ingest state: %w", err)
+		}
+		n, err := res.RowsAffected()
+		return int(n), err
+	}
+	marks := strings.TrimSuffix(strings.Repeat("?,", len(keep)), ",")
+	args := make([]any, 0, len(keep)+1)
+	args = append(args, convID)
+	for _, k := range keep {
+		args = append(args, k)
+	}
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM ingest_state WHERE conversation_id = ? AND rel_path NOT IN (`+marks+`)`, args...)
+	if err != nil {
+		return 0, fmt.Errorf("prune ingest state: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // ReplaceConversationMessages atomically replaces all messages (and their
