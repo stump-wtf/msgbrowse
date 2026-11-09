@@ -38,8 +38,8 @@ per-message hash. Recursively discovered, grouped by chat name, imported as a
 unit:
 
 1. **Discovery** walks the archive root and takes every regular `.txt` file below
-   it. `attachments/` and dot-directories are pruned at any depth (an exported
-   `.txt` is media, not a chat), and symlinks are neither followed nor imported,
+   it. `attachments/` and dot-directories are pruned at any depth (exported
+   media, not chats), and symlinks are neither followed nor imported,
    so an archive cannot reach outside itself through one. The flat layout is the
    one-folder case of the same walk, which keeps it byte-for-byte what it was.
 2. **A conversation is rebuilt from all of its files** whenever any of them
