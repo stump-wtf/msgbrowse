@@ -63,8 +63,8 @@ func TestNestedYearBlocks(t *testing.T) {
 	st := newStore(t)
 	run := runArchive(t, st, root, false, time.Unix(1700000000, 0))
 
-	if run.ConversationsScanned != 3 {
-		t.Errorf("scanned = %d, want 3 files", run.ConversationsScanned)
+	if run.ConversationsScanned != 2 {
+		t.Errorf("scanned = %d, want 2 conversations (3 files)", run.ConversationsScanned)
 	}
 	if run.ConversationsChanged != 2 {
 		t.Errorf("changed = %d, want 2 conversations", run.ConversationsChanged)
@@ -259,5 +259,26 @@ func TestDiscoverySkipsAttachmentsSymlinksAndHidden(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("discovered %d conversation files, want 1 (Alice only)", n)
+	}
+}
+
+// TestSymlinkedArchiveRootIsRead covers the root itself being a symlink — an
+// archive folder pointed at an external volume. Discovery walks into it, while
+// links inside the archive stay unfollowed.
+func TestSymlinkedArchiveRootIsRead(t *testing.T) {
+	target := t.TempDir()
+	writeChat(t, filepath.Join(target, "2024", "Alice.txt"), block("Jan 2, 2024 10:00:00 AM", "Alice", "one"))
+	root := filepath.Join(t.TempDir(), "archive")
+	if err := os.Symlink(target, root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	st := newStore(t)
+	run := runArchive(t, st, root, false, time.Unix(1700000000, 0))
+	if run.ConversationsChanged != 1 {
+		t.Errorf("changed = %d, want 1 through a symlinked archive root", run.ConversationsChanged)
+	}
+	if n := scalar(t, st, `SELECT count(*) FROM messages`); n != 1 {
+		t.Errorf("messages = %d, want 1", n)
 	}
 }

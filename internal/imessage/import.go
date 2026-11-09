@@ -120,7 +120,7 @@ func Run(ctx context.Context, st *store.Store, opts Options) (store.IngestRun, e
 			run.Errors++
 			continue
 		}
-		run.ConversationsScanned += len(group.files)
+		run.ConversationsScanned++
 		run.SkippedLines += skipped
 		if changed {
 			run.ConversationsChanged++
@@ -193,16 +193,24 @@ type conversationFiles struct {
 // readable are still correct on their own.
 func discover(root string, log *slog.Logger) (archiveScan, error) {
 	var scan archiveScan
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	// WalkDir lstats its root, so an archive root that is itself a symlink (a
+	// folder pointed at an external volume) would be visited as a single
+	// non-directory entry and nothing imported. Resolve the root; files below it
+	// are still never followed through a link.
+	walkRoot := root
+	if resolved, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		walkRoot = resolved
+	}
+	err := filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p == root {
+			if p == walkRoot {
 				return fmt.Errorf("read imessage archive: %w", err)
 			}
 			log.Warn("skipping unreadable imessage archive directory", "dir", p, "error", err)
 			return nil
 		}
 		if d.IsDir() {
-			if p == root {
+			if p == walkRoot {
 				return nil
 			}
 			scan.dirCount++
@@ -214,7 +222,7 @@ func discover(root string, log *slog.Logger) (archiveScan, error) {
 		if !d.Type().IsRegular() || !strings.HasSuffix(d.Name(), ".txt") {
 			return nil
 		}
-		rel, rerr := filepath.Rel(root, p)
+		rel, rerr := filepath.Rel(walkRoot, p)
 		if rerr != nil {
 			return rerr
 		}
@@ -321,7 +329,7 @@ func importConversation(
 	// every file it lives in — that is what keeps an older year's history
 	// standing while a newer year is added.
 	msgs := make([]signal.Message, 0, 64)
-	keep := make([]string, 0, len(group.files))
+	states := make([]store.IngestState, 0, len(group.files))
 	for i := range group.files {
 		f := &group.files[i]
 		if f.hash == "" {
@@ -336,8 +344,7 @@ func importConversation(
 		rebaseAttachments(f.dir, fm)
 		msgs = append(msgs, fm...)
 		skipped += skips
-
-		if err = st.SetIngestState(ctx, store.IngestState{
+		states = append(states, store.IngestState{
 			ConversationID: convID,
 			RelPath:        f.relPath,
 			MTimeUnix:      f.info.ModTime().Unix(),
@@ -345,15 +352,22 @@ func importConversation(
 			ContentHash:    f.hash,
 			MessageCount:   len(fm),
 			LastIngestedAt: at,
-		}); err != nil {
-			return false, 0, 0, err
-		}
-		keep = append(keep, f.relPath)
+		})
 	}
 
 	added, err = st.ReplaceConversationMessages(ctx, convID, source.IMessage, mergeMessages(msgs))
 	if err != nil {
 		return false, 0, 0, err
+	}
+	// The bookkeeping is recorded only once the rows are in: a file marked
+	// ingested while its messages never landed would be skipped by every later
+	// run, so that year's history would never arrive.
+	keep := make([]string, 0, len(states))
+	for _, rec := range states {
+		if err = st.SetIngestState(ctx, rec); err != nil {
+			return false, 0, 0, err
+		}
+		keep = append(keep, rec.RelPath)
 	}
 	// Forget files that are gone, or the store would keep telling us this
 	// conversation differs from disk and rebuild it on every run.
