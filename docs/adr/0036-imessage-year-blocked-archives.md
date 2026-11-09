@@ -1,6 +1,6 @@
 # ADR-0036: A year-blocked iMessage archive is one conversation per chat, not one per file
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-09
 - **Related:**
   - [ADR-0005](0005-imessage-txt-parser.md) — the txt format this parses, whose
@@ -60,7 +60,12 @@ unit:
    inside `archive/2025/Alice.txt` becomes `2025/attachments/AB/CD/photo.jpeg` —
    because every consumer resolves attachments against the root
    (`archivepath.Resolve`), while the exporter writes media beside each year's
-   text. Absolute paths, and files at the root, are untouched.
+   text. Absolute paths, and files at the root, are untouched. The rebase relies
+   on the exporter writing folder-relative path lines: a file that already
+   carried root-relative paths would double-prefix (`2025/2025/attachments/…`)
+   and stop resolving. That is the accepted boundary rather than a guarded
+   error, because only the exporter writes these files; a guard that detected
+   it would belong with a change to that contract.
 
 ## Alternatives Considered
 
