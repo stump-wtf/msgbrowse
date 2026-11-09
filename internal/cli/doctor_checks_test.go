@@ -384,10 +384,22 @@ func TestCheckIMessageArchive(t *testing.T) {
 			root: func(t *testing.T) string {
 				dir := t.TempDir()
 				mustWrite(t, filepath.Join(dir, "Alice.txt"), "chat")
-				mustWrite(t, filepath.Join(dir, "sub", "ignored.txt"), "nested dirs are not counted")
+				mustWrite(t, filepath.Join(dir, "attachments", "AB", "CD", "note.txt"), "media, not a chat")
 				return dir
 			},
 			wantOut: []string{"has 1 *.txt file(s)"},
+		},
+		{
+			name: "year-blocked txt output counts every year",
+			root: func(t *testing.T) string {
+				dir := t.TempDir()
+				for _, year := range []string{"2024", "2025"} {
+					mustWrite(t, filepath.Join(dir, year, "Alice.txt"), "chat")
+					mustWrite(t, filepath.Join(dir, year, "attachments", "AB", "CD", "photo.jpeg"), "media")
+				}
+				return dir
+			},
+			wantOut: []string{"has 2 *.txt file(s)"},
 		},
 	}
 	for _, c := range cases {

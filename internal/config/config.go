@@ -27,9 +27,11 @@ type Config struct {
 	// strictly read-only; msgbrowse never writes inside it.
 	ArchiveRoot string `mapstructure:"archive_root"`
 
-	// IMessageArchiveRoot is the path to the imessage-exporter output (a flat
-	// directory of <ChatName>.txt files plus an attachments/ folder). Read-only,
-	// like ArchiveRoot. Empty when iMessage import is not used.
+	// IMessageArchiveRoot is the path to the imessage-exporter output:
+	// <ChatName>.txt files plus an attachments/ folder, either written directly
+	// here or grouped in year subfolders that are scanned recursively
+	// (issue #573). Read-only, like ArchiveRoot. Empty when iMessage import is
+	// not used.
 	IMessageArchiveRoot string `mapstructure:"imessage_archive_root"`
 
 	// WhatsAppArchiveRoot is the path to the WhatsApp-Chat-Exporter output

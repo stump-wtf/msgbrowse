@@ -11,10 +11,16 @@ func newIMessageImportCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "imessage-import",
 		Short: "Import (or refresh) an imessage-exporter archive into the local store",
-		Long: "imessage-import scans a read-only imessage-exporter archive (a flat\n" +
-			"directory of <ChatName>.txt files produced by `imessage-exporter -f txt`),\n" +
-			"parses each changed conversation into the unified SQLite store, and tags every\n" +
-			"row source=\"imessage\". Incremental and idempotent, like signal-import.\n" +
+		Long: "imessage-import scans a read-only imessage-exporter archive (the\n" +
+			"<ChatName>.txt files produced by `imessage-exporter -f txt`, each with its\n" +
+			"attachments/ folder), parses each changed conversation into the unified SQLite\n" +
+			"store, and tags every row source=\"imessage\". Incremental and idempotent, like\n" +
+			"signal-import.\n" +
+			"\n" +
+			"Subfolders are scanned too, so an archive exported a year at a time\n" +
+			"(archive/2025/<ChatName>.txt, archive/2026/…) needs only the new year: the\n" +
+			"yearly files of one chat are one conversation, and every message is stored\n" +
+			"once. attachments/ folders hold media, not conversations, and are skipped.\n" +
 			"\n" +
 			"Targets the imessage-exporter 4.2.0 txt format; the path comes from\n" +
 			"imessage_archive_root / MSGBROWSE_IMESSAGE_ARCHIVE_ROOT / --imessage-archive-root.",

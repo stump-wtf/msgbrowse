@@ -15,6 +15,7 @@ import (
 	"github.com/joestump/msgbrowse/internal/archivepath"
 	"github.com/joestump/msgbrowse/internal/config"
 	"github.com/joestump/msgbrowse/internal/imageconv"
+	"github.com/joestump/msgbrowse/internal/imessage"
 	"github.com/joestump/msgbrowse/internal/setup"
 	"github.com/joestump/msgbrowse/internal/source"
 	"github.com/joestump/msgbrowse/internal/store"
@@ -277,8 +278,8 @@ func checkSignalArchive(r *report, cfg *config.Config) {
 }
 
 // checkIMessageArchive validates the effective iMessage archive root (the
-// configured imessage_archive_root, else the managed root — issue #160): it
-// should be the flat directory of <ChatName>.txt files.
+// configured imessage_archive_root, else the managed root — issue #160): a
+// directory of <ChatName>.txt files, at the root or in year subfolders.
 func checkIMessageArchive(r *report, cfg *config.Config) {
 	root := setup.EffectiveRoot(cfg, source.IMessage)
 	if root == "" {
@@ -296,14 +297,14 @@ func checkIMessageArchive(r *report, cfg *config.Config) {
 		r.add(statusFail, fmt.Sprintf("imessage_archive_root %q is not a directory", root), "")
 		return
 	}
-	n, err := countTxtFiles(root)
+	n, err := imessage.CountConversationFiles(root)
 	if err != nil {
 		r.add(statusWarn, fmt.Sprintf("could not scan imessage_archive_root %q: %v", root, err), "")
 		return
 	}
 	if n == 0 {
 		r.add(statusWarn, fmt.Sprintf("imessage_archive_root %q has no *.txt files", root),
-			"this should be the imessage-exporter output (a folder of <ChatName>.txt files); re-run with `-f txt` and point here")
+			"this should be the imessage-exporter output (a folder of <ChatName>.txt files, in subfolders too); re-run with `-f txt` and point here")
 		return
 	}
 	r.add(statusPass, fmt.Sprintf("imessage_archive_root %q has %d *.txt file(s)", root, n), "")
@@ -682,23 +683,11 @@ func writable(dir string) error {
 	return os.Remove(name)
 }
 
-// countTxtFiles counts *.txt files directly under dir (non-recursive — the
-// imessage-exporter txt output is a flat directory of <ChatName>.txt files).
+// countTxtFiles counts *.txt files under dir, recursively, the way the iMessage
+// importer discovers them: an attachments/ folder holds exported media, not
+// conversations, at any depth (issue #573).
 func countTxtFiles(dir string) (int, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0, err
-	}
-	var n int
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if filepath.Ext(e.Name()) == ".txt" {
-			n++
-		}
-	}
-	return n, nil
+	return imessage.CountConversationFiles(dir)
 }
 
 func sortedSources(m map[string]*attachmentStats) []string {
