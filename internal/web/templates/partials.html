@@ -251,23 +251,21 @@
 {{define "conv_row"}}
         <li class="conv-item" data-name="{{humanName .Conv.Name}}">
           <a href="/c/{{.Conv.ID}}" class="conv-row{{if eq .Conv.ID .ActiveID}} conv-row-selected{{end}}">
-            {{/* Monogram avatar — the archive has no avatar images, so we render
-                 initials in a per-conversation deterministic color. A presence
-                 dot bottom-right is colored by source (REQ-0006-004). The whole
-                 monogram is decorative (the name follows as text), so it is
-                 hidden from assistive tech — which is also why the dot's
-                 title= alone never reached a screen reader; the source gets
-                 its own sr-only label instead (#79). */}}
-            <span class="avatar-mono {{avatarColor .Conv.Name}}" aria-hidden="true">
-              {{initials .Conv.Name}}
+            {{/* Keep the message count beside the title without taking the
+                 latest-message date's place. The circle stays decorative (the
+                 count gets its own sr-only label), and so does the presence dot
+                 whose source gets a hover-free sr-only label (#79). */}}
+            <span class="avatar-mono avatar-count{{if ge .Conv.MessageCount 10000}} avatar-count-xl{{else if ge .Conv.MessageCount 1000}} avatar-count-lg{{end}} {{avatarColor .Conv.Name}}" aria-hidden="true">
+              {{num .Conv.MessageCount}}
               <span class="presence-dot {{sourceSlug .Conv.Source}}" title="{{humanSource .Conv.Source}}"></span>
             </span>
+            <span class="sr-only">{{num .Conv.MessageCount}} messages</span>
             <span class="sr-only">Source: {{humanSource .Conv.Source}}</span>
             {{/* min-w-0 lets both lines truncate instead of overflowing the row. */}}
             <span class="min-w-0 flex-1">
               <span class="flex items-baseline justify-between gap-2">
                 <span class="conv-name truncate">{{humanName .Conv.Name}}</span>
-                <span class="conv-count font-mono shrink-0">{{num .Conv.MessageCount}}</span>
+                {{if .Conv.LastTS}}<time class="conv-last-date shrink-0" datetime="{{dateKey .Conv.LastTS}}" title="Latest message: {{dateLabel .Conv.LastTS}}">{{dateKey .Conv.LastTS}}</time>{{end}}
               </span>
               <span class="conv-preview truncate">
                 {{- if .Conv.LastSender}}<span class="conv-preview-sender">{{humanName .Conv.LastSender}}:</span> {{end}}{{.Conv.LastPreview}}
