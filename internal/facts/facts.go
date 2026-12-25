@@ -223,8 +223,9 @@ func Run(ctx context.Context, st *store.Store, client llm.Client, opts Options) 
 	}
 	// The cursor generation is model + prompt version (#448): a prompt bump
 	// invalidates every cursor exactly like a model change would, so the new
-	// wording re-reads the archive.
-	model = fmt.Sprintf("%s@p%d", model, FactPromptVersion)
+	// wording re-reads the archive. The stamp is cursor bookkeeping only —
+	// the wire request carries the bare model name the provider knows.
+	gen := fmt.Sprintf("%s@p%d", model, FactPromptVersion)
 	batch := opts.BatchSize
 	if batch <= 0 || batch > 200 {
 		batch = 60
@@ -264,7 +265,7 @@ func Run(ctx context.Context, st *store.Store, client llm.Client, opts Options) 
 	// losing it is not a reason to refuse the work the user asked for. runID
 	// stays 0, the heartbeat and terminal write are skipped, and extraction
 	// proceeds — the posture journal.Run and embed.Run already take.
-	runID, rerr := st.BeginFactRun(ctx, model, runScope(opts), start)
+	runID, rerr := st.BeginFactRun(ctx, gen, runScope(opts), start)
 	if rerr != nil {
 		log.Warn("facts: could not record run start; continuing without a run log", "error", rerr)
 		runID = 0
@@ -352,7 +353,7 @@ func Run(ctx context.Context, st *store.Store, client llm.Client, opts Options) 
 		go func() {
 			defer wg.Done()
 			for fc := range jobs {
-				cs, err := processConversation(runCtx, st, client, model, batch, opts, fc, log)
+				cs, err := processConversation(runCtx, st, client, model, gen, batch, opts, fc, log)
 				if err != nil {
 					fail(err)
 					return
@@ -407,7 +408,7 @@ type convStats struct {
 
 // processConversation walks one conversation from its stored cursor, extracting
 // and storing facts batch by batch and advancing the cursor after each batch.
-func processConversation(ctx context.Context, st *store.Store, client llm.Client, model string, batch int, opts Options, fc store.FactConversation, log *slog.Logger) (convStats, error) {
+func processConversation(ctx context.Context, st *store.Store, client llm.Client, model, gen string, batch int, opts Options, fc store.FactConversation, log *slog.Logger) (convStats, error) {
 	var stats convStats
 
 	// Resolve the resume point. A different stored model means the contact was
@@ -416,7 +417,7 @@ func processConversation(ctx context.Context, st *store.Store, client llm.Client
 	var cursorTS, cursorID int64
 	if lastHash, stModel, ok, err := st.GetFactState(ctx, fc.ID); err != nil {
 		return stats, err
-	} else if ok && stModel == model {
+	} else if ok && stModel == gen {
 		if ts, id, found, err := st.ResolveCursor(ctx, fc.ID, lastHash); err != nil {
 			return stats, err
 		} else if found {
@@ -463,7 +464,7 @@ func processConversation(ctx context.Context, st *store.Store, client llm.Client
 						SourceMessageHash: pf.Msg.Hash,
 						SourceTS:          pf.Msg.TS,
 						SourceTSUnix:      pf.Msg.TSUnix,
-						Model:             model,
+						Model:             gen,
 					})
 					if err != nil {
 						return stats, err
@@ -490,7 +491,7 @@ func processConversation(ctx context.Context, st *store.Store, client llm.Client
 		}
 		// Advance the cursor past this batch (even an all-system or skipped batch)
 		// so the next run does not reprocess it.
-		if err := st.SetFactState(ctx, fc.ID, lastHash, model, added); err != nil {
+		if err := st.SetFactState(ctx, fc.ID, lastHash, gen, added); err != nil {
 			return stats, err
 		}
 		cursorTS, cursorID = page.NextTSUnix, page.NextID

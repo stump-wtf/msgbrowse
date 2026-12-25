@@ -3,6 +3,7 @@ package facts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 type fakeClient struct {
 	mu      sync.Mutex
 	prompts []string
+	models  []string
 	resp    string
 	chatErr error // when set, Chat returns this (simulates a transport error)
 	calls   int
@@ -31,6 +33,7 @@ func (f *fakeClient) Chat(_ context.Context, req llm.ChatRequest) (string, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	f.models = append(f.models, req.Model)
 	for _, m := range req.Messages {
 		if m.Role == llm.RoleUser {
 			f.prompts = append(f.prompts, m.Content)
@@ -227,6 +230,43 @@ func TestRunOnlyConversationAndReset(t *testing.T) {
 	}
 	if sumReset.FactsAdded != 2 {
 		t.Errorf("reset run FactsAdded = %d, want 2 (re-derived for both)", sumReset.FactsAdded)
+	}
+}
+
+// TestRunSendsBareModelOnTheWire pins the #448 cursor-stamp separation: the
+// fact_state generation carries the @p<N> prompt-version suffix, but the
+// chat request must carry the bare model name the provider actually serves.
+// A provider that validates model names (LiteLLM does) rejects the stamped
+// form with "Invalid model name passed in".
+func TestRunSendsBareModelOnTheWire(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	seed(t, st, source.Signal, "Harper")
+	client := &fakeClient{resp: `[{"fact":"Has a dog named Biscuit","category":"personal","evidence":1}]`}
+
+	if _, err := Run(ctx, st, client, Options{Model: "test-chat", Logger: quietLogger()}); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.models) == 0 {
+		t.Fatal("no chat calls recorded")
+	}
+	for _, m := range client.models {
+		if m != "test-chat" {
+			t.Errorf("wire model = %q, want bare %q (no @p suffix)", m, "test-chat")
+		}
+	}
+
+	// The cursor generation keeps the stamp, so a prompt bump still
+	// invalidates every conversation.
+	lastHash, stModel, ok, err := st.GetFactState(ctx, 1)
+	if err != nil || !ok || lastHash == "" {
+		t.Fatalf("GetFactState = %q, %q, %v, %v", lastHash, stModel, ok, err)
+	}
+	want := fmt.Sprintf("test-chat@p%d", FactPromptVersion)
+	if stModel != want {
+		t.Errorf("cursor generation = %q, want %q", stModel, want)
 	}
 }
 
