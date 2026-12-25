@@ -463,7 +463,7 @@ func processConversation(ctx context.Context, st *store.Store, client llm.Client
 						Source:            fc.Source,
 						SourceMessageHash: pf.Msg.Hash,
 						SourceTS:          pf.Msg.TS,
-						SourceTSUnix:          pf.Msg.TSUnix,
+						SourceTSUnix:      pf.Msg.TSUnix,
 						Model:             gen,
 					})
 					if err != nil {
