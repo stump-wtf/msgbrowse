@@ -70,6 +70,18 @@
 #   header build moves to an explicit variable in the same style as the tag
 #   push above. A 401 that survives this change is a credential problem
 #   (#530: verify or rotate the secret), not a workflow one.
+#
+# @review-agent 12/31/2026 - Drop jq from the pre-flight (#542). The ubuntu
+#   runner image is cached per host (force_pull: false) and documented twice
+#   in release.yml as having neither jq nor python, so the pre-flight as first
+#   written would have died on "jq: command not found" with the tag already
+#   pushed to Gitea. The two JSON fields are now read with grep, the way
+#   release.yml reads its ids. A /user call that gets no HTTP answer (curl
+#   code 000) is reported as the runner's network, not as a dead token. And
+#   GIT_TERMINAL_PROMPT=0 does not surface GitHub's verdict as the 10/24
+#   entry says: run 24856 (v0.8.86, 12/31) still died on "could not read
+#   Username ... terminal prompts disabled". The API pre-flight is what names
+#   the cause; the push stays the last word.
 
 name: Auto release
 
@@ -135,23 +147,46 @@ jobs:
           TAG: ${{ steps.version.outputs.next }}
         run: |
           set -euo pipefail
-          # Pre-flight the credential LOUDLY, before touching git: a dead
+          # Pre-flight the credential LOUDLY, before the mirror push: a dead
           # token and a malformed header both surface as git's "could not
           # read Username" prompt-fallback, which hides which one broke.
-          code=$(curl -s -o /dev/null -w '%{http_code}' \
+          # No jq or python on this runner image (release.yml works around
+          # the same gap), so the two JSON fields are read with grep. Both
+          # answers are compact JSON with the wanted key first; on an error
+          # the permission call answers with "message" instead.
+          # "|| true" on the first curl: a connection that never opens
+          # exits curl non-zero, and set -e would end the step there,
+          # silently, before the 000 branch below could name it.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
             -H "Authorization: token ${GH_MIRROR_TOKEN}" \
-            https://api.github.com/user)
+            https://api.github.com/user || true)
           [ "$code" = "200" ] || {
-            echo "::error::GH_MIRROR_TOKEN is dead: /user returned HTTP ${code}." \
-                 "Rotate the GH_MIRROR_TOKEN Actions secret (a GitHub PAT with" \
-                 "contents:write on stump-wtf/msgbrowse)."
+            if [ "$code" = "000" ]; then
+              echo "::error::api.github.com never answered GET /user (no HTTP" \
+                   "status). That is the runner's network, not a verdict on" \
+                   "the token: re-run this workflow later."
+            else
+              echo "::error::GH_MIRROR_TOKEN is dead: /user returned HTTP ${code}." \
+                   "Rotate the GH_MIRROR_TOKEN Actions secret (a GitHub PAT with" \
+                   "contents:write on stump-wtf/msgbrowse)."
+            fi
             exit 1
           }
-          login=$(curl -s -H "Authorization: token ${GH_MIRROR_TOKEN}" \
-            https://api.github.com/user | jq -r .login)
-          perm=$(curl -s -H "Authorization: token ${GH_MIRROR_TOKEN}" \
+          login=$(curl -sS -H "Authorization: token ${GH_MIRROR_TOKEN}" \
+            https://api.github.com/user \
+            | grep -o '"login":[[:space:]]*"[^"]*"' | head -n 1 | cut -d'"' -f4 \
+            || true)
+          [ -n "${login}" ] || {
+            echo "::error::GET /user returned no login (curl's own error, if" \
+                 "any, is just above). The token cannot be checked further;" \
+                 "re-run this workflow."
+            exit 1
+          }
+          perm=$(curl -sS -H "Authorization: token ${GH_MIRROR_TOKEN}" \
             "${GH_API}/collaborators/${login}/permission" \
-            | jq -r '.permission // .message // "unknown"')
+            | grep -o '"permission":[[:space:]]*"[^"]*"\|"message":[[:space:]]*"[^"]*"' \
+            | head -n 1 | cut -d'"' -f4 || true)
+          perm=${perm:-unknown}
           case "${perm}" in
             admin|write) ;;
             *)
