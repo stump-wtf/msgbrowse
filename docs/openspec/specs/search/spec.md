@@ -216,3 +216,49 @@ fixed-enum banner; with no indexer wired they render an "unavailable" note.
 - **Given** an index job already in flight
 - **When** a second Build POST arrives
 - **Then** it returns the "in progress" banner and starts no second writer.
+
+### REQ-0002-010: Automatic incremental pass after imports and save-when-behind
+
+The embed pass MUST start on its own after every in-app import lands — Enable,
+Refresh, the auto-refresh, the device-sync re-ingest — whenever an embed model is
+configured, an indexer is wired, and at least one embeddable message lacks a vector
+for that model. It MUST run the same pass `msgbrowse embed` runs (REQ-0002-005:
+incremental, single-flight, durable `embed_runs` row). It MUST start nothing when
+the index is already current for the configured model, when no embed model is
+configured, or when no indexer is wired, and it MUST NOT run at boot without a
+user-attributable trigger (ADR-0010). Saving the LLM settings with a model that
+leaves messages unembedded MUST likewise start the pass, and the save banner MUST
+say so, naming the tab where the run can be followed. The pass's progress and
+failure MUST surface where the user already looks: Logs carries a live
+semantic-index section (running / interrupted / failed, with the summarized error
+and the retry path), the Providers page carries a progress strip while a run is in
+flight, and the Settings MCP section states the semantic tool's status —
+available, needs an AI provider, or indexing N of M — from the live coverage, not
+from configuration. While a run is in flight these surfaces MUST refresh through
+same-origin fragment GETs that mint no privileged token, and MUST stop polling
+once the run ends.
+
+#### Scenario: Import lands and the pass starts by itself
+- **Given** an embed model configured, an indexer wired, and messages the import added that lack a vector for it
+- **When** an in-app import completes
+- **Then** the incremental pass starts without a Build click, records a run, and Logs shows it running.
+
+#### Scenario: Current index stays quiet
+- **Given** every embeddable message already carries a vector for the configured model
+- **When** an import lands
+- **Then** no pass starts and no run row is written.
+
+#### Scenario: Save-when-behind starts the rebuild
+- **Given** messages lacking a vector for the saved model
+- **When** the user saves the LLM settings
+- **Then** the pass starts and the save banner says indexing is running in the background and where to follow it.
+
+#### Scenario: A failed pass is explained on Logs
+- **Given** an automatic pass whose endpoint fails
+- **When** the user opens Logs
+- **Then** the semantic-index section shows the run as failed with the summarized error and the retry path.
+
+#### Scenario: MCP card reports the truth
+- **Given** no embed model configured
+- **When** the user opens Settings → MCP
+- **Then** the semantic tool card says it needs an AI provider; with a run in flight it reads "Indexing N of M" and polls until the run ends.

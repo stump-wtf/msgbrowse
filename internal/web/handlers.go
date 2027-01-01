@@ -623,7 +623,7 @@ func (s *Server) handleStatusIndex(w http.ResponseWriter, r *http.Request) {
 	if !s.checkSetupPOST(w, r) {
 		return // 403 already written; no job started
 	}
-	result := s.startReindex(r.Context(), false)
+	result := s.startReindex(r.Context(), false, embedTriggerManual)
 	if isPartialRequest(r) {
 		s.renderStatusCard(w, r, result)
 		return
@@ -641,7 +641,7 @@ func (s *Server) handleStatusIndexReset(w http.ResponseWriter, r *http.Request) 
 	if !s.checkSetupPOST(w, r) {
 		return // 403 already written; nothing cleared, no job started
 	}
-	result := s.startReindex(r.Context(), true)
+	result := s.startReindex(r.Context(), true, embedTriggerManual)
 	if isPartialRequest(r) {
 		s.renderStatusCard(w, r, result)
 		return

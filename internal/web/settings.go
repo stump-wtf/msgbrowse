@@ -164,6 +164,12 @@ type settingsData struct {
 	// DeviceSyncResult is the post-redirect banner state after the toggle
 	// POST: "ok" | "error", the same fixed-enum contract as PairResult.
 	DeviceSyncResult string
+	// Embed drives the semantic_search tool's status card (#191 item d):
+	// available / needs AI provider / indexing N of M, read from the same
+	// embedProgressData the Providers strip and the Logs section use. The zero
+	// value (status unreadable) renders the card's "Unknown" line rather than
+	// failing the page.
+	Embed embedProgressData
 }
 
 // settingsPairing is the pairing section's data while the engine is running.
@@ -369,6 +375,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		data.SetupToken = tok
 	}
+
+	// The semantic_search status card (#191). A failed read degrades to the
+	// card's "Unknown" line — the MCP connection page must stay up.
+	embed, err := s.embedProgress(r.Context())
+	if err != nil {
+		s.log.Warn("mcp page: semantic-index status unavailable", "error", err)
+	}
+	data.Embed = embed
 
 	s.render(w, r, "settings", data)
 }

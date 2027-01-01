@@ -57,6 +57,13 @@
       {{- template "setup_coming_soon_card" "Telegram"}}
     </ul>
 
+    {{/* The semantic-index progress strip (#191 item c): the one live pipeline
+         affordance this page carries under the REQ-0004-010 carve-out. It is
+         rendered ALWAYS (hidden while idle) so the Enable/Refresh Done
+         fragment's out-of-band swap always finds its target, and appears the
+         moment the post-import embed pass starts. */}}
+    {{- template "setup_embed_strip" .Embed}}
+
     {{/* Footer copy keyed on the page's real state. Enabled sources now
          auto-refresh on a schedule (providers.refresh_interval), so the copy
          says so instead of pointing at the retired "Refresh all sources"
@@ -335,8 +342,56 @@
        flip (#142/#149); a PermissionDenied failure carries the Needs-permission
        card flip so the user re-enters the guidance flow — deep link + Recheck —
        instead of a dead-end Failed line (issue #174). */}}
+  {{/* Out-of-band swaps: Done carries the sidebar refresh + the Enabled card
+       flip (#142/#149); a PermissionDenied failure carries the Needs-permission
+       card flip so the user re-enters the guidance flow — deep link + Recheck —
+       instead of a dead-end Failed line (issue #174). Done also carries the
+       semantic-index strip swap (#191 item c): the post-import hook has just
+       kicked the embed pass, so the Providers strip flips from hidden to live
+       in the same response, without a reload. */}}
   {{- if or .Done .PermissionDenied}}{{.SidebarOOB}}{{.CardOOB}}{{end}}
+  {{- if .Done}}{{.EmbedStripOOB}}{{end}}
   {{- end}}
+{{end}}
+
+{{/* setup_embed_strip is the Providers page's semantic-index progress strip
+     (#191 item c). It renders from embedProgressData (embedpipeline.go) and is
+     the swap target of TWO flows: the Enable/Refresh Done fragment swaps it in
+     out-of-band (hx-swap-oob="true") when the post-import embed pass starts,
+     and while a run is in flight the strip self-polls /setup/embed/status every
+     2s and replaces itself — the fresh HTML drops the trigger once the run
+     ends, so polling stops without a line of script. Hidden while the index is
+     idle or current: this page is not where the pipeline's steady state lives
+     (SPEC-0004 REQ-0004-010), only its live progress and its failures.
+
+     State is text (badge + line), never colour alone. No aria-live on the
+     polling wrapper (a live region that re-renders every 2s re-announces the
+     whole strip); the live region is the per-source job progress above. No
+     privileged control here, so no token: the polls mint nothing. */}}
+{{define "setup_embed_strip"}}
+    <div id="setup-embed-strip"{{if not .Show}} class="hidden"{{end}}{{if .SwapOOB}} hx-swap-oob="true"{{end}}{{if .Running}} hx-get="/setup/embed/status" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
+      <div class="status-card">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="status-card-title">Semantic index</div>
+          {{- if .Running}}<span class="sync-badge sync-badge-info">Indexing…</span>
+          {{- else if .Stalled}}<span class="sync-badge sync-badge-warn">Interrupted</span>
+          {{- else if .Failed}}<span class="sync-badge sync-badge-err">Failed</span>{{end}}
+        </div>
+        {{- if .Running}}
+        {{/* <progress>, not an inline-styled div: CSP-clean (no inline styles). */}}
+        <div class="index-progress-row">
+          <progress class="index-progress" value="{{.Embedded}}" max="{{.Embeddable}}"></progress>
+          <span class="index-progress-pct mono">{{.Percent}}%</span>
+        </div>
+        <p class="status-note">Indexing {{num .Embedded}} of {{num .Embeddable}} messages for semantic search. It runs on its own after each import; keep using the app.</p>
+        {{- else if .Stalled}}
+        <p class="status-note">The last index run stopped before finishing — {{num .Pending}} messages still need a vector. Build again to resume where it left off.</p>
+        {{- else if .Failed}}
+        <p class="status-note">Indexing failed: {{summarizeError .LastError}} — {{num .Pending}} messages still need a vector. Details are on the Logs page.</p>
+        {{- end}}
+        <p class="status-note"><a href="/settings/search-index" class="link link-hover">Search index</a> · <a href="/logs" class="link link-hover">Logs</a></p>
+      </div>
+    </div>
 {{end}}
 
 {{/* setup_coming_soon_card is a non-interactive placeholder card for a source

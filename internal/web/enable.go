@@ -195,6 +195,13 @@ type progressData struct {
 	// guidance state so the user lands back in detect-and-guide (issue #174).
 	// Empty for every other render.
 	CardOOB template.HTML
+	// EmbedStripOOB is the pre-rendered out-of-band swap of the Providers
+	// page's semantic-index strip (#191 item c), carried only on a Done
+	// fragment: the post-import hook has just kicked the embed pass (when the
+	// new messages left the index behind), so the strip swaps from hidden to
+	// live in the very response that reports the import landed. Empty for
+	// every other render.
+	EmbedStripOOB template.HTML
 	// (The former NavbarOOB counts swap was removed with the toolbar's global
 	// counts — #152 Option A dropped them from the toolbar. The sidebar OOB swap
 	// above is the post-import payoff that remains.)
@@ -292,6 +299,23 @@ func (s *Server) renderProgress(w http.ResponseWriter, r *http.Request, src stri
 			}
 		} else {
 			s.log.Warn("setup: could not mint token for post-import card swap", "error", err)
+		}
+		// Swap the Providers page's semantic-index strip in (#191 item c). The
+		// post-import hook runs inside the job's import step, so by the time the
+		// phase reads Done the pass has either started (strip live, self-polling)
+		// or was correctly skipped (strip hidden). No token: the strip carries no
+		// privileged control, and its poll mints nothing. Best-effort like the
+		// swaps above.
+		strip, serr := s.embedProgress(r.Context())
+		if serr != nil {
+			s.log.Warn("setup: could not read semantic-index status for the post-import strip swap", "error", serr)
+		} else {
+			strip.SwapOOB = true
+			if oob, err := s.renderOOB("setup_embed_strip", strip); err == nil {
+				data.EmbedStripOOB = oob
+			} else {
+				s.log.Warn("setup: could not render semantic-index strip after import", "error", err)
+			}
 		}
 	}
 	s.renderFragment(w, "setup_progress", data)

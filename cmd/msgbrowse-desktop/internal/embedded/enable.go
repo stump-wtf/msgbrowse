@@ -44,9 +44,14 @@ import (
 // and wires it into the web server's Setup Enable flow. It returns the runner so
 // Start can tear its workers down on Close (SPEC-0013 REQ "Concurrency Safety":
 // no exporter subprocess outlives the app). A construction failure is returned;
-// the caller aborts Start rather than serving a half-wired app.
+// the caller aborts Start rather than serving a half-wired app. The post-import
+// hook (#191) kicks the incremental embed pass after every import the app
+// lands — Enable, Refresh, the auto-refresh, the sync re-ingest — so the index
+// grows with the archive instead of sitting at "0 of N" until somebody finds
+// the Build button. The hook reads the indexer lazily, so its wiring order
+// against SetIndexer does not matter.
 func wireEnable(cfg *config.Config, st *store.Store, srv *web.Server, log *slog.Logger) (*onboard.Runner, error) {
-	runner, err := onboardsvc.Build(cfg, st, bundledResolver{}, log)
+	runner, err := onboardsvc.Build(cfg, st, bundledResolver{}, log, onboardsvc.WithPostImport(srv.PostImportHook()))
 	if err != nil {
 		return nil, fmt.Errorf("wire setup enable: %w", err)
 	}

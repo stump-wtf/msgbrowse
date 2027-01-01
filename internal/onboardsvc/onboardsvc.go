@@ -37,25 +37,60 @@ import (
 	"github.com/joestump/msgbrowse/internal/whatsapp"
 )
 
+// Option customizes the Runner Build produces. Options are applied in order.
+type Option func(*buildOptions)
+
+// buildOptions is the mutable target the Options write into; the zero value is
+// the pre-option Build.
+type buildOptions struct {
+	// postImport runs once after every SUCCESSFUL in-app import (see
+	// WithPostImport).
+	postImport func(src string)
+}
+
+// WithPostImport registers fn to run after each import the Runner lands —
+// Enable, a Refresh click, the background auto-refresh, and the sync re-ingest
+// all end in the same storeImporter.Import, so one hook covers every in-app
+// path. It is called with the fixed source id, synchronously, after the ingest
+// AND the media transcode have finished and only when both succeeded; a failed
+// or cancelled import never fires it. fn must return promptly: it runs on the
+// import job's goroutine, and anything slow belongs on a goroutine of its own.
+//
+// This is the seam the semantic-index pipeline rides (issue #191): serve and the
+// desktop shell pass a hook that starts the incremental embed pass when the new
+// messages left the index behind. The pass is deliberately tied to a
+// user-attributable import rather than to app launch — embedding is network
+// egress to the configured endpoint (ADR-0010), and it should happen when the
+// user imported, not merely because the app opened.
+func WithPostImport(fn func(src string)) Option {
+	return func(b *buildOptions) { b.postImport = fn }
+}
+
 // Build constructs the onboard.Runner that backs the web Setup Enable flow,
 // wiring the pure orchestration to the concrete store, the real exporter
 // subprocess runner, and the source-dispatching Importer. resolver decides where
 // exporters come from: a bundled resolver (desktop .app) or a $PATH/config one
 // (serve). A nil resolver leaves Enable disabled — the runner reports
 // ErrToolMissing for every source, and the web layer renders the "unavailable"
-// affordance.
+// affordance. opts customize the result (see WithPostImport).
 //
 // The returned *onboard.Runner satisfies web.Enabler directly; wire it with
 // (*web.Server).SetEnabler and call Shutdown as part of graceful shutdown so no
 // exporter subprocess outlives the app (SPEC-0013 REQ "Concurrency Safety").
-func Build(cfg *config.Config, st *store.Store, resolver onboard.ToolResolver, log *slog.Logger) (*onboard.Runner, error) {
+func Build(cfg *config.Config, st *store.Store, resolver onboard.ToolResolver, log *slog.Logger, opts ...Option) (*onboard.Runner, error) {
 	if log == nil {
 		log = slog.Default()
+	}
+	var b buildOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&b)
+		}
 	}
 	return onboard.NewRunner(onboard.Config{
 		Resolver: resolver,
 		Exec:     ExecRunner,
-		Importer: &storeImporter{st: st, cfg: cfg, log: log},
+		Importer: &storeImporter{st: st, cfg: cfg, log: log, after: b.postImport},
 		// The detected live-source resolver threads WhatsApp's container DB + media
 		// dir into wtsexporter's iOS-mode argv (issue #150). It is HOME-rooted like
 		// the /setup detector, so serve and desktop resolve the same paths; on a
@@ -184,10 +219,15 @@ type storeImporter struct {
 	st  *store.Store
 	cfg *config.Config
 	log *slog.Logger
+	// after is the WithPostImport hook, nil when none was given. It runs at the
+	// end of a successful Import — never on a failed or cancelled one.
+	after func(src string)
 }
 
 // Import loads root into the store for src and returns the onboard-shaped result,
 // then runs a best-effort media transcode (non-fatal, like `msgbrowse import`).
+// Once both have landed it fires the post-import hook (WithPostImport), so a
+// later pipeline — the semantic-index embed pass — sees the new messages.
 func (im *storeImporter) Import(ctx context.Context, src, root string) (onboard.ImportResult, error) {
 	var run store.IngestRun
 	var err error
@@ -235,6 +275,20 @@ func (im *storeImporter) Import(ctx context.Context, src, root string) (onboard.
 		res.MediaFailed = msum.Failed
 		im.log.Info("onboardsvc: image transcode complete", "source", src,
 			"converted", msum.Converted, "cached", msum.Skipped, "failed", msum.Failed)
+	}
+
+	// The import has landed: hand the moment to the post-import hook. A panic in
+	// the hook must not turn a completed import into a reported failure — the
+	// data is in the store either way — so it is recovered and logged here.
+	if im.after != nil {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					im.log.Error("onboardsvc: post-import hook panicked", "source", src, "panic", r)
+				}
+			}()
+			im.after(src)
+		}()
 	}
 
 	return res, nil

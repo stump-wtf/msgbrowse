@@ -72,8 +72,11 @@ func newServeCommand() *cobra.Command {
 			// A source with no resolvable tool renders "unavailable" rather than a
 			// silent no-op. The runner's workers are torn down on shutdown so no
 			// exporter subprocess outlives serve (SPEC-0013 REQ "Concurrency
-			// Safety").
-			onboardRunner, err := onboardsvc.Build(cfg, st, onboardsvc.PathResolverFromConfig(cfg), slog.Default())
+			// Safety"). The post-import hook (#191) kicks the incremental embed
+			// pass after every import the app lands; it reads the indexer lazily,
+			// so being wired below (SetIndexer) is fine.
+			onboardRunner, err := onboardsvc.Build(cfg, st, onboardsvc.PathResolverFromConfig(cfg), slog.Default(),
+				onboardsvc.WithPostImport(srv.PostImportHook()))
 			if err != nil {
 				return err
 			}

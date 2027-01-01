@@ -20,6 +20,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -118,6 +119,17 @@ type logsData struct {
 	// bounded ring. Empty when device sync is disabled (no provider wired).
 	// Rendered beside the shell notes, outside the self-polling fragment.
 	SyncNotes []devsync.Note
+	// Embed drives the Semantic index section (#191 item c): the live state of
+	// the embedding pass — progress while it runs, the failure when it aborted
+	// — read from the same embedProgressData the Providers strip and the MCP
+	// card use. The zero value (State "") omits the section: semantic search
+	// was never configured and no pass has run, or the status could not be
+	// read (the Logs page must not 500 over its own diagnostics).
+	Embed embedProgressData
+	// EmbedNotes is this session's semantic-index start / finish / failure
+	// ring (embedpipeline.go), oldest first. Server-owned lines only — never
+	// message content, never the API key.
+	EmbedNotes []ShellNote
 }
 
 // handleLogs renders the Logs viewer. GET-only (the route pattern enforces it);
@@ -147,6 +159,15 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The Semantic index section (#191 item c) self-polls /logs?fragment=embed
+	// while a pass is running, so its progress line advances in place. Like the
+	// entries poll it is a safe GET with no token; it mints nothing.
+	embed, embedNotes := s.embedLogData(r.Context())
+	if r.URL.Query().Get("fragment") == "embed" {
+		s.renderFragment(w, "logs_embed", logsData{Embed: embed, EmbedNotes: embedNotes})
+		return
+	}
+
 	var base baseData
 	if isPartialRequest(r) {
 		base = partialBase("Logs · msgbrowse", 0)
@@ -165,7 +186,29 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		AnyActive:       anyActive,
 		ShellNotes:      s.shellNoteSnapshot(),
 		SyncNotes:       s.syncNoteSnapshot(),
+		Embed:           embed,
+		EmbedNotes:      embedNotes,
 	})
+}
+
+// embedLogData assembles the Semantic index section's data for the Logs page:
+// the shared progress state plus this session's note ring. It omits the section
+// (a zero State) when semantic search was never configured and no pass has ever
+// run here — the Logs page should not carry a permanent "nothing to index" card
+// for a user who never touched the feature — and when the status read fails, so
+// a store hiccup degrades to a missing section rather than a 500 on the very
+// page meant to explain failures.
+func (s *Server) embedLogData(ctx context.Context) (embedProgressData, []ShellNote) {
+	embed, err := s.embedProgress(ctx)
+	if err != nil {
+		s.log.Warn("logs page: semantic-index status unavailable", "error", err)
+		return embedProgressData{}, nil
+	}
+	notes := s.embedNoteSnapshot()
+	if embed.State == embedStateOff && len(notes) == 0 {
+		return embedProgressData{}, nil
+	}
+	return embed, notes
 }
 
 // shellNoteSnapshot reads the desktop shell's diagnostics, or nothing when no

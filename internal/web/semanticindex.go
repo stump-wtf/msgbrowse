@@ -139,7 +139,11 @@ func (s *Server) indexJobRunning() bool {
 // survives the request that started it; embed.Run records its own begin/finish
 // in embed_runs, so progress and completion are observable on the next Status
 // render (or the Overview card) with no in-request wait.
-func (s *Server) startReindex(ctx context.Context, reset bool) string {
+//
+// trigger is WHAT started the run — one of the embedTrigger* tokens, recorded
+// on the job and in the Logs page's semantic-index notes so a user can tell a
+// Build they clicked from the pass the app started after an import (#191).
+func (s *Server) startReindex(ctx context.Context, reset bool, trigger string) string {
 	ix := s.indexer
 	if ix == nil {
 		return indexResultUnavailable
@@ -160,6 +164,7 @@ func (s *Server) startReindex(ctx context.Context, reset bool) string {
 		return indexResultInProgress
 	}
 	s.indexing = true
+	s.indexTrigger = trigger
 	s.indexMu.Unlock()
 
 	go func() {
@@ -171,9 +176,15 @@ func (s *Server) startReindex(ctx context.Context, reset bool) string {
 			s.indexing = false
 			s.indexMu.Unlock()
 		}()
-		if err := ix.RunEmbed(context.Background(), reset); err != nil {
-			s.log.Error("semantic index job failed", "error", err, "reset", reset)
+		s.addEmbedNote(ShellNoteInfo, "Indexing started ("+embedTriggerLabel(trigger)+").")
+		err := ix.RunEmbed(context.Background(), reset)
+		if err != nil {
+			s.log.Error("semantic index job failed", "error", err, "reset", reset, "trigger", trigger)
+			s.addEmbedNote(ShellNoteError, "Indexing failed: "+SummarizeEmbedError(err.Error())+
+				" Build again from the Search index tab.")
+			return
 		}
+		s.noteEmbedOutcome(context.Background())
 	}()
 
 	if reset {

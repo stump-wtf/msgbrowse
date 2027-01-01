@@ -101,6 +101,68 @@
     </section>
 {{end}}
 
+{{/* mcp_semantic_card (issue #191 item d): the honest status of the
+     semantic_search tool. Before it, a client wired to this archive saw the
+     tool advertised with no way to learn whether anything was indexed — and a
+     fresh install had "0 of N" forever, because nothing in the app ever ran the
+     embedding pass. The card says which it is, as text: available (every
+     embeddable message carries a vector for the configured model), needs an AI
+     provider (no embedding model — semantic_search answers "unavailable"), or
+     indexing N of M (the post-import pass is running). Partial, interrupted and
+     failed say so too, with the way forward.
+
+     Rendered from embedProgressData (embedpipeline.go) — the same numbers the
+     Providers strip and the Logs section read — so a client told "Available"
+     here cannot hit a tab claiming otherwise. A diagnostic/status view under the
+     REQ-0004-010 carve-out: no build controls, no run history; a link to the
+     pipeline's own tab. While a run is live the card self-polls
+     /settings/mcp/semantic every 2s and swaps itself (fresh HTML drops the
+     trigger when the run ends); a safe GET, no token. */}}
+{{define "mcp_semantic_card"}}
+    <section id="mcp-semantic-card" class="status-card stack-gap-4" aria-labelledby="settings-semantic-heading"
+             {{if .Running}}hx-get="/settings/mcp/semantic" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="settings-semantic-heading" class="status-card-title">Semantic search tool</h2>
+        {{- if .Running}}<span class="sync-badge sync-badge-info">Indexing…</span>
+        {{- else if .Stalled}}<span class="sync-badge sync-badge-warn">Interrupted</span>
+        {{- else if .Failed}}<span class="sync-badge sync-badge-err">Failed</span>
+        {{- else if eq .State "current"}}<span class="sync-badge sync-badge-ok">Available</span>
+        {{- else if eq .State "behind"}}<span class="sync-badge sync-badge-warn">Partial</span>
+        {{- else if eq .State "empty"}}<span class="sync-badge sync-badge-ok">Ready</span>
+        {{- else if eq .State "off"}}<span class="sync-badge sync-badge-warn">Needs AI provider</span>
+        {{- else if eq .State "unavailable"}}<span class="sync-badge">Unavailable</span>
+        {{- else}}<span class="sync-badge">Unknown</span>{{end}}
+      </div>
+      {{- if eq .State "off"}}
+      <p class="status-note">Needs an AI provider: <code class="font-mono">semantic_search</code> answers "unavailable" until an embedding model is set.
+        Add one on the <a href="/settings/llm" class="link link-hover">LLM</a> tab — the index then builds itself after each import.</p>
+      {{- else if eq .State "unavailable"}}
+      <p class="status-note">Index management is unavailable in this mode. Run <code class="font-mono">msgbrowse embed</code> from the command line to build the index.</p>
+      {{- else if .Running}}
+      {{/* <progress>, not an inline-styled div: CSP-clean (no inline styles). */}}
+      <div class="index-progress-row">
+        <progress class="index-progress" value="{{.Embedded}}" max="{{.Embeddable}}"></progress>
+        <span class="index-progress-pct mono">{{.Percent}}%</span>
+      </div>
+      <p class="status-note">Indexing {{num .Embedded}} of {{num .Embeddable}} messages with {{.Model}}. <code class="font-mono">semantic_search</code> already answers over what is indexed and improves as the pass runs.</p>
+      {{- else if .Stalled}}
+      <p class="status-note">The last index run stopped before finishing — {{num .Pending}} of {{num .Embeddable}} messages lack a vector. <a href="/settings/search-index" class="link link-hover">Build again</a> to resume where it left off.</p>
+      {{- else if .Failed}}
+      <p class="status-note">Indexing failed: {{summarizeError .LastError}}. {{num .Pending}} of {{num .Embeddable}} messages are not indexed. Details on <a href="/logs" class="link link-hover">Logs</a>; <a href="/settings/search-index" class="link link-hover">build again</a> to retry.</p>
+      {{- else if eq .State "behind"}}
+      <p class="status-note">Partial — {{num .Embedded}} of {{num .Embeddable}} messages are indexed, so results cover only that part. The pass runs on its own after the next import, or <a href="/settings/search-index" class="link link-hover">build now</a>.</p>
+      {{- else if eq .State "empty"}}
+      <p class="status-note">Ready — nothing to index yet. Imports are embedded automatically once they land.</p>
+      {{- else if eq .State "current"}}
+      <p class="status-note">Available — all {{num .Embeddable}} messages are indexed with {{.Model}}, so <code class="font-mono">semantic_search</code> covers the whole archive.</p>
+      {{- else}}
+      <p class="status-note">The index status could not be read right now. Check <a href="/logs" class="link link-hover">Logs</a> or reload.</p>
+      {{- end}}
+      <p class="status-note"><code class="font-mono">semantic_search</code> finds messages by meaning; <code class="font-mono">search_messages</code> blends that with keyword matches.
+        <a href="/settings/search-index" class="link link-hover">Search index</a> · <a href="/logs" class="link link-hover">Logs</a></p>
+    </section>
+{{end}}
+
 {{/* autostart_card (issue #430): the desktop shell's launch-at-login
      toggle. Rendered ONLY when the shell wired a registration
      (.AutostartAvailable) — browser mode never sees the card, and the POST
@@ -212,6 +274,11 @@
          in the page shell (page_end, #14) — no per-page region needed. */}}
 
     {{template "mcp_connect_card" .}}
+    {{/* The semantic_search tool's status (#191 item d), from the same state
+         the Providers strip and the Logs section read. The zero value (status
+         unreadable) renders the card's "Needs AI provider" line rather than
+         a 500 — honest enough, and the page stays up. */}}
+    {{template "mcp_semantic_card" .Embed}}
     {{template "autostart_card" .}}
     {{template "autorefresh_card" .}}
 

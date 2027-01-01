@@ -141,6 +141,14 @@ type llmSettingsData struct {
 	// model that was last used by the index, signalling that the index needs
 	// a rebuild.
 	EmbedModelChanged bool
+	// IndexStarted / IndexPending report what the save-when-behind kick did
+	// (#191): IndexStarted when this very save started the embed pass because
+	// some messages lacked a vector for the (possibly new) model, IndexPending
+	// how many still lacked one when the response was rendered — set also when
+	// a run was already in flight, so the banner can say "N still to index"
+	// honestly without starting a second job.
+	IndexStarted bool
+	IndexPending int
 }
 
 // llmModelOption is one <option> in a model select.
@@ -420,6 +428,14 @@ func (s *Server) handleSettingsLLMSave(w http.ResponseWriter, r *http.Request) {
 		"api_key_set", apiKey != "", "api_key_changed", !keptKey)
 
 	applied := s.llmConfig.CurrentLLM()
+	// Save-when-behind (#191): the live client now embeds with the model this
+	// save set, so every message without a vector for THAT model is a gap
+	// semantic_search would miss. Kick the incremental pass — it starts only
+	// when there is a gap (a first model, a changed model, or a provider saved
+	// over an index that was never built), and coalesces into a run that is
+	// already going. Without this, a user who configured the model AFTER the
+	// first import sat on "0 of N" until they found the Build button.
+	indexStarted, indexPending := s.kickEmbedding(r.Context(), embedTriggerSave)
 	next := llmSettingsData{
 		BaseURL:           applied.BaseURL,
 		EmbedModel:        applied.EmbedModel,
@@ -428,6 +444,8 @@ func (s *Server) handleSettingsLLMSave(w http.ResponseWriter, r *http.Request) {
 		APIKeyFromEnv:     applied.APIKeyFromEnv,
 		SaveResult:        "ok",
 		EmbedModelChanged: s.embedModelChanged(r.Context(), applied.EmbedModel),
+		IndexStarted:      indexStarted,
+		IndexPending:      indexPending,
 	}
 	// Carry this response's discovery forward ONLY when it still describes the
 	// endpoint that is now live. Discovery ran before ApplyLLM, against the

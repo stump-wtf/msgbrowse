@@ -267,6 +267,13 @@ type Server struct {
 	// coalesces to a no-op rather than starting a duplicate SQLite writer.
 	indexMu  sync.Mutex
 	indexing bool
+	// indexTrigger is WHAT started the in-flight index job — one of the
+	// embedTrigger* tokens (embedpipeline.go), read only under indexMu.
+	indexTrigger string
+	// embedMu guards embedNotes, the in-memory ring of semantic-index start /
+	// finish / failure lines the Logs page shows (#191 item c).
+	embedMu    sync.Mutex
+	embedNotes []ShellNote
 
 	// journalBuilder runs the journal pass behind the Journal page's Build /
 	// Rebuild controls (#240); nil (browser / no-op mode) renders the
@@ -637,10 +644,17 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /setup/recheck", s.handleSetupRecheck)
 	mux.HandleFunc("POST /setup/disable", s.handleSetupDisable)
 	mux.HandleFunc("GET /setup/status/{source}", s.handleSetupStatus)
+	// The Providers page's semantic-index progress strip (#191 item c): a safe
+	// read-only GET the strip polls while a pass is in flight. No token, no
+	// mint — the strip carries no privileged control.
+	mux.HandleFunc("GET /setup/embed/status", s.handleSetupEmbedStatus)
 	// The MCP connection page (#223): the former "Settings" tab is now "MCP",
 	// served from /settings/mcp. The old /settings URL redirects to /providers
 	// (the new landing tab), following the /setup → /providers precedent.
 	mux.HandleFunc("GET /settings/mcp", s.handleSettings)
+	// The MCP tab's semantic-tool status card (#191 item d), as a fragment the
+	// card polls while a pass is in flight. Read-only; no token.
+	mux.HandleFunc("GET /settings/mcp/semantic", s.handleSettingsMCPSemantic)
 	mux.HandleFunc("GET /settings", redirectTo("/providers"))
 	// The MCP → LLM tab (#191): a safe GET render plus the privileged
 	// save POST, gated inside its handler by the same checkSetupPOST contract

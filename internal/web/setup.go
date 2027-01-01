@@ -161,6 +161,10 @@ type setupData struct {
 	// Token is a fresh per-session token minted for this render, embedded in the
 	// page and submitted with every privileged Setup POST (SPEC-0013 §Security).
 	Token string
+	// Embed drives the semantic-index progress strip (#191 item c): live only
+	// while the post-import embed pass is running, interrupted or failed; the
+	// zero value renders the strip hidden.
+	Embed embedProgressData
 }
 
 // handleSetup renders the Setup surface: the per-source detection cards. GET-only
@@ -205,6 +209,13 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 			anyEnabled = true
 		}
 	}
+	// The semantic-index strip (#191). A coverage read that fails degrades to
+	// the hidden strip rather than 500ing the whole Providers page — the strip is
+	// a glanceable extra, not the page's purpose.
+	embed, err := s.embedProgress(r.Context())
+	if err != nil {
+		s.log.Warn("providers page: semantic-index status unavailable", "error", err)
+	}
 	s.render(w, r, "setup", setupData{
 		baseData:        base,
 		Cards:           cards,
@@ -212,6 +223,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		AnyEnabled:      anyEnabled,
 		EnableAvailable: s.enableAvailable(),
 		Token:           token,
+		Embed:           embed,
 	})
 }
 

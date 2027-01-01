@@ -171,6 +171,16 @@ NOT be duplicated across surfaces: each card renders on exactly one tab.
 Run-history presentation MUST come from a single shared template `define`
 parameterised per pipeline, so the pipelines' cards cannot drift apart.
 
+The carve-out (#191) is the *live* signal, not the status card: while an embed
+pass is in flight, or after one has failed, a minimal control-free affordance MAY
+render where the user already is — a progress strip on the Providers page
+([SPEC-0002 REQ-0002-010](../search/spec.md)), a semantic-index section on Logs,
+and the MCP tab's tool-status card (available / needs AI provider / indexing N of
+M). These MUST carry no build controls and no run history, MUST link to the
+pipeline's own tab, and MUST be omitted, or collapse to a one-line status, when
+nothing is running. Coverage figures, Build / Reset and the run history stay on
+exactly one tab.
+
 #### Scenario: Home carries no index card
 - **Given** an archive with a partially built semantic index
 - **When** the user opens `/`
@@ -180,6 +190,11 @@ parameterised per pipeline, so the pipelines' cards cannot drift apart.
 - **Given** a user who wants to rebuild journal digests
 - **When** they open Settings
 - **Then** the journal tab carries digest coverage, chat model, built-through and Build / Rebuild, and the search-index tab carries embedding coverage, embed model and Build / Reset, with neither tab showing the other's figures.
+
+#### Scenario: Live affordances stay minimal
+- **Given** an automatic embed pass in flight
+- **When** the user opens the Providers page, Logs and Settings → MCP
+- **Then** each shows only the run's live state and a link to the search-index tab, none renders Build / Reset or the run history, and each stops refreshing once the run ends.
 
 ### REQ-0004-011: LLM model selection is always a discovered dropdown — never free text
 

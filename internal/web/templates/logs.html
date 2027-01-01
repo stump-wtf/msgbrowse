@@ -28,6 +28,13 @@
 
     {{template "logs_entries" .}}
 
+    {{/* Semantic index (#191 item c): the embedding pass's progress and
+         failures. Rendered from the same state as the Providers strip and the
+         MCP card, so the three cannot disagree; it self-polls on its own while
+         a run is live. Omitted (logs_embed gates on .Embed.State) when semantic
+         search was never configured or the status could not be read. */}}
+    {{- template "logs_embed" .}}
+
     {{/* Device-sync event feed (#158; SPEC-0014 REQ "Status and Doctor
          Surfacing"): the significant sync events of this app session — pairs,
          unpairs, accepted offers, dispatched sync imports, peer connects —
@@ -153,4 +160,67 @@
   </section>
   {{- end}}
 </div>
+{{end}}
+
+{{/* logs_embed is the Semantic index section (#191 item c): where the automatic
+     embedding pass surfaces its progress and its failures. The head badge and
+     the status line state the pass's current shape (running / interrupted /
+     failed / last run), the meta rows are this session's start / finish /
+     failure lines, and the coverage line closes with the way to the pipeline's
+     own tab (SPEC-0004 REQ-0004-010: this is a diagnostic view, not a second
+     copy of the tab — no build controls, no run history).
+
+     While a run is live the section self-polls /logs?fragment=embed every 2s and
+     swaps itself; the fresh HTML drops the trigger once the run ends. A safe GET:
+     no token, no mint. Every line is a server-owned string; the raw error sits
+     behind a <details>, summarized on the line above (summarizeError). State is
+     a text badge, never color alone. */}}
+{{define "logs_embed"}}
+{{- if .Embed.State}}
+<section id="logs-embed" class="status-card stack-gap-1" aria-labelledby="log-title-embed"
+         {{if .Embed.Running}}hx-get="/logs?fragment=embed" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
+  <div class="log-entry-head">
+    <span id="log-title-embed" class="log-entry-title">Semantic index</span>
+    {{- if .Embed.Running}}<span class="log-badge log-badge-active">Running</span>
+    {{- else if .Embed.Stalled}}<span class="log-badge log-badge-failed">Interrupted</span>
+    {{- else if .Embed.Failed}}<span class="log-badge log-badge-failed">Failed</span>
+    {{- else if eq .Embed.State "current"}}<span class="log-badge log-badge-done">Done</span>{{end}}
+  </div>
+  {{- if .Embed.Running}}
+  {{/* <progress>, not an inline-styled div: CSP-clean (no inline styles). */}}
+  <div class="index-progress-row">
+    <progress class="index-progress" value="{{.Embed.Embedded}}" max="{{.Embed.Embeddable}}"></progress>
+    <span class="index-progress-pct mono">{{.Embed.Percent}}%</span>
+  </div>
+  <p class="log-status-line">Indexing — {{num .Embed.Embedded}} of {{num .Embed.Embeddable}} messages have a vector for {{.Embed.Model}}.</p>
+  {{- else if .Embed.Stalled}}
+  <p class="log-status-line">The last run stopped before finishing — build again to resume where it left off.</p>
+  {{- else if .Embed.Failed}}
+  <p class="log-status-line">Last run aborted: {{summarizeError .Embed.LastError}}. {{num .Embed.Pending}} messages still need a vector.</p>
+  {{- else if .Embed.HasLastRun}}
+  <p class="log-status-line">Last run {{.Embed.LastFinished}} — {{num .Embed.LastEmbedded}} messages embedded in {{duration .Embed.LastDurationMS}}.</p>
+  {{- else if eq .Embed.State "off"}}
+  <p class="log-empty">Semantic search is off — set an embedding model on the <a href="/settings/llm" class="link link-hover">LLM</a> tab.</p>
+  {{- else if eq .Embed.State "unavailable"}}
+  <p class="log-empty">Index management is unavailable in this mode — run <code class="font-mono">msgbrowse embed</code> from the command line.</p>
+  {{- else}}
+  <p class="log-empty">No index has been built yet.</p>
+  {{- end}}
+  {{- if and .Embed.LastError (not .Embed.Running)}}
+  <details class="mt-space-1"><summary class="status-note cursor-pointer">Show raw error</summary>
+    <pre class="font-mono text-xs mt-space-1 overflow-x-auto">{{.Embed.LastError}}</pre>
+  </details>
+  {{- end}}
+  <div class="log-meta">
+    {{- range .EmbedNotes}}
+    <div class="log-meta-row">
+      <span class="log-meta-label">{{.Clock}}</span>
+      <span class="log-meta-value">{{if .IsError}}<span class="log-badge log-badge-failed">error</span> {{end}}{{.Message}}</span>
+    </div>
+    {{- end}}
+  </div>
+  <p class="log-empty">{{num .Embed.Embedded}} of {{num .Embed.Embeddable}} messages indexed ·
+    <a href="/settings/search-index" class="link link-hover">Search index</a></p>
+</section>
+{{- end}}
 {{end}}

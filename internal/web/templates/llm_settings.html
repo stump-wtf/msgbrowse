@@ -26,7 +26,16 @@
       Saving applies immediately — no restart needed.</p>
 
     {{- if eq .SaveResult "ok"}}
+    {{/* Save-when-behind (#191): the save kicks the incremental embed pass
+         when messages lack a vector for the saved model, and the banner says so
+         instead of leaving "0 of N" for the user to discover on another tab. */}}
+    {{- if .IndexStarted}}
+    {{template "status_banner" dict "variant" "success" "title" "LLM settings saved — indexing in the background." "body" (printf "%d message(s) still needed a vector for this model, so the semantic index is building now. Keep using the app; follow it on the <a href=\"/settings/search-index\" class=\"link link-hover\">Search index</a> tab or <a href=\"/logs\" class=\"link link-hover\">Logs</a>." .IndexPending)}}
+    {{- else if gt .IndexPending 0}}
+    {{template "status_banner" dict "variant" "success" "title" "LLM settings saved." "body" (printf "The change is live: semantic search and AI features now use this endpoint. An index run is already in progress — %d message(s) still to index; follow it on the <a href=\"/settings/search-index\" class=\"link link-hover\">Search index</a> tab." .IndexPending)}}
+    {{- else}}
     {{template "status_banner" dict "variant" "success" "title" "LLM settings saved." "body" "The change is live: semantic search and AI features now use this endpoint."}}
+    {{- end}}
     {{- else if eq .SaveResult "unavailable"}}
     {{template "status_banner" dict "variant" "warning" "title" "Saving is not available here." "body" "This server was started without a writable configuration source. Edit the config file directly and restart."}}
     {{- else if eq .SaveResult "error"}}
@@ -115,8 +124,21 @@
           <p id="llm-embed-model-hint" class="status-note">The embedding model behind semantic search.
             Choose “Off” to turn semantic search off.</p>
           {{- if .EmbedModelChanged}}
-          <p class="setup-note setup-note-warn">The embed model changed. The existing semantic index was built with a
-            different model — <a href="/status" class="underline">reset and rebuild the index</a>.</p>
+          {{/* The saved model differs from the one the last run used. Since
+               #191 the save itself starts the rebuild when there is anything to
+               do, so the note points at the running pass rather than at a
+               chore; only when every message already carries a vector for the
+               saved model does it fall back to the optional manual rebuild. */}}
+          {{- if .IndexStarted}}
+          <p class="setup-note setup-note-warn">The embed model changed, so the index is being rebuilt with the new model in
+            the background — follow its progress on the <a href="/settings/search-index" class="link link-hover">Search index</a> tab.</p>
+          {{- else if gt .IndexPending 0}}
+          <p class="setup-note setup-note-warn">The embed model changed. An index run is already in progress and will cover the
+            new model — follow it on the <a href="/settings/search-index" class="link link-hover">Search index</a> tab.</p>
+          {{- else}}
+          <p class="setup-note setup-note-warn">The embed model changed. Every message already has a vector for this model; if
+            results look off, <a href="/settings/search-index" class="link link-hover">reset and rebuild the index</a>.</p>
+          {{- end}}
           {{- end}}
         </div>
 

@@ -44,6 +44,9 @@ type fakeIndexer struct {
 	lastRst  atomic.Bool   // reset arg of the most recent RunEmbed
 	finished sync.WaitGroup
 	queryVec []float32 // returned by EmbedQuery; nil = "embedding unavailable"
+	// err, when non-nil, is what RunEmbed returns after release — the failed
+	// pass, for the Logs failure note (#191). nil = success.
+	err error
 }
 
 func newFakeIndexer(model string) *fakeIndexer {
@@ -59,7 +62,7 @@ func (f *fakeIndexer) RunEmbed(ctx context.Context, reset bool) error {
 	f.lastRst.Store(reset)
 	<-f.release // block until the test lets the job finish
 	f.finished.Done()
-	return nil
+	return f.err
 }
 
 // starts returns how many times RunEmbed was invoked.
