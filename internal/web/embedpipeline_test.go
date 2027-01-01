@@ -559,6 +559,46 @@ func TestLLMSaveNoKickWhenCurrent(t *testing.T) {
 	}
 }
 
+// TestStalledRunReportsItsPendingCount: a run whose heartbeat went stale reads
+// as interrupted, and the interrupted lines on the Providers strip and the MCP
+// card name how many messages still lack a vector. Both render .Pending, which
+// embedProgress must fill for the stalled state too — a dead pass is precisely
+// the case where the gap is real, and a zero there tells the user to rebuild an
+// index that is not finished.
+func TestStalledRunReportsItsPendingCount(t *testing.T) {
+	srv, st := newStatusServer(t, "test-embed", true)
+	ctx := context.Background()
+	// An in-flight row with an hour-old heartbeat: past embedRunStaleAfter, so
+	// it classifies as crashed rather than live.
+	if _, err := st.BeginEmbedRun(ctx, "test-embed", time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	cov := mustCoverage(t, st, "test-embed")
+	if cov.Embedded != 0 || cov.Embeddable == 0 {
+		t.Fatalf("fixture coverage = %+v, want a corpus with nothing embedded", cov)
+	}
+	gap, err := num(cov.Embeddable)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	card := get(t, srv, "/settings/mcp/semantic").Body.String()
+	if !contains(card, "Interrupted") {
+		t.Errorf("MCP card missing the interrupted badge:\n%s", card)
+	}
+	if want := gap + " of " + gap + " messages lack a vector"; !contains(card, want) {
+		t.Errorf("MCP card should name the real gap (%q):\n%s", want, card)
+	}
+
+	strip := get(t, srv, "/setup/embed/status").Body.String()
+	if !contains(strip, "Interrupted") {
+		t.Errorf("Providers strip missing the interrupted badge:\n%s", strip)
+	}
+	if want := gap + " messages still need a vector"; !contains(strip, want) {
+		t.Errorf("Providers strip should name the real gap (%q):\n%s", want, strip)
+	}
+}
+
 // TestEmbedStatusGETsAreSafe: the two new GET endpoints mint no token on their
 // own and answer 200 without a model (the "off" strip / card), so nothing in
 // the poll path can 403 a save elsewhere.

@@ -140,9 +140,10 @@ func (s *Server) indexJobRunning() bool {
 // in embed_runs, so progress and completion are observable on the next Status
 // render (or the Overview card) with no in-request wait.
 //
-// trigger is WHAT started the run — one of the embedTrigger* tokens, recorded
-// on the job and in the Logs page's semantic-index notes so a user can tell a
-// Build they clicked from the pass the app started after an import (#191).
+// trigger is WHAT started the run — one of the embedTrigger* tokens, named in
+// the Logs page's semantic-index notes (and in the failure's error log) so a
+// user can tell a Build they clicked from the pass the app started after an
+// import (#191).
 func (s *Server) startReindex(ctx context.Context, reset bool, trigger string) string {
 	ix := s.indexer
 	if ix == nil {
@@ -164,7 +165,6 @@ func (s *Server) startReindex(ctx context.Context, reset bool, trigger string) s
 		return indexResultInProgress
 	}
 	s.indexing = true
-	s.indexTrigger = trigger
 	s.indexMu.Unlock()
 
 	go func() {

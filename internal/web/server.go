@@ -267,9 +267,6 @@ type Server struct {
 	// coalesces to a no-op rather than starting a duplicate SQLite writer.
 	indexMu  sync.Mutex
 	indexing bool
-	// indexTrigger is WHAT started the in-flight index job — one of the
-	// embedTrigger* tokens (embedpipeline.go), read only under indexMu.
-	indexTrigger string
 	// embedMu guards embedNotes, the in-memory ring of semantic-index start /
 	// finish / failure lines the Logs page shows (#191 item c).
 	embedMu    sync.Mutex

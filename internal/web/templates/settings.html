@@ -276,8 +276,8 @@
     {{template "mcp_connect_card" .}}
     {{/* The semantic_search tool's status (#191 item d), from the same state
          the Providers strip and the Logs section read. The zero value (status
-         unreadable) renders the card's "Needs AI provider" line rather than
-         a 500 — honest enough, and the page stays up. */}}
+         unreadable) renders the card's "Unknown" line rather than a 500 —
+         honest enough, and the page stays up. */}}
     {{template "mcp_semantic_card" .Embed}}
     {{template "autostart_card" .}}
     {{template "autorefresh_card" .}}

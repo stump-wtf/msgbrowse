@@ -220,11 +220,16 @@ func (s *Server) embedProgress(ctx context.Context) (embedProgressData, error) {
 	if err != nil {
 		return embedProgressData{}, err
 	}
+	// The raw gap for the configured model, computed for every state with
+	// coverage — including stalled, where the interrupted run left messages
+	// without a vector and the strip / MCP card name the count.
+	pending := st.Embeddable - st.Embedded
 	d := embedProgressData{
 		Available:      s.indexer != nil,
 		Model:          st.Model,
 		Embedded:       st.Embedded,
 		Embeddable:     st.Embeddable,
+		Pending:        pending,
 		Percent:        st.Percent,
 		LastError:      st.LastError,
 		HasLastRun:     st.HasLastRun,
@@ -246,7 +251,6 @@ func (s *Server) embedProgress(ctx context.Context) (embedProgressData, error) {
 	case st.Embeddable == 0:
 		d.State = embedStateEmpty
 	default:
-		d.Pending = st.Embeddable - st.Embedded
 		switch {
 		case d.Pending > 0 && st.LastError != "":
 			d.State = embedStateFailed
