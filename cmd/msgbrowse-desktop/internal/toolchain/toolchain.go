@@ -38,6 +38,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -326,7 +327,10 @@ func (r *Resolver) VerifyTool(ctx context.Context, t Tool, run Runner) (ToolInfo
 	// executable would fail at spawn time — catch it here as a clear integrity
 	// error. On the build box (Linux) the faked stubs set the bit; the real
 	// bundle's binaries carry it from CI (chmod +x / codesign preserves it).
-	if fi.Mode().Perm()&0o111 == 0 {
+	// Windows models no exec bit — every regular file reads 0666 — so the check
+	// is skipped there; a file Windows cannot run still fails at the version
+	// probe below, as the same typed ToolError.
+	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o111 == 0 {
 		return info, &ToolError{Tool: t, Name: s.name, Path: path, Err: errors.New("file is not executable")}
 	}
 

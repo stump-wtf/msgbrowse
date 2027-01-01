@@ -305,15 +305,18 @@ func TestWithShellNotesSurfacesOnLogsPage(t *testing.T) {
 func TestResolveDataDir(t *testing.T) {
 	// Relative paths (incl. the "./data" default) collapse to <base>/msgbrowse,
 	// so a Finder launch (cwd="/") never tries to write /data. Absolute paths
-	// pass through so an explicit CLI data dir is honored.
+	// pass through so an explicit CLI data dir is honored. The absolute case
+	// must be absolute to the runtime platform: a POSIX literal is not on
+	// Windows, where it would (correctly) collapse to the default instead.
 	base := filepath.Join("/Users", "someone", "Library", "Application Support")
+	abs := filepath.Join(t.TempDir(), "explicit", "abs")
 	cases := []struct {
 		in, want string
 	}{
 		{"./data", filepath.Join(base, "msgbrowse")},
 		{"data", filepath.Join(base, "msgbrowse")},
 		{"relative/nested", filepath.Join(base, "msgbrowse")},
-		{"/explicit/abs", "/explicit/abs"},
+		{abs, abs},
 	}
 	for _, c := range cases {
 		if got := resolveDataDir(c.in, base); got != c.want {
