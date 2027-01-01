@@ -93,6 +93,15 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      # The runner image carries no Go, so every job that compiles has to put
+      # one on PATH itself. pipeline.yaml already does this with setup-go@v6;
+      # without it the first `go build` in a job dies with "go: command not
+      # found", which is how v0.8.88 published nothing on either host.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - name: Cross-compile the linux binaries
         env:
           TAG: ${{ steps.tag.outputs.tag }}
@@ -202,6 +211,15 @@ jobs:
           ref: ${{ steps.tag.outputs.tag }}
           fetch-depth: 0
           fetch-tags: true
+
+      # The runner image carries no Go, so every job that compiles has to put
+      # one on PATH itself. pipeline.yaml already does this with setup-go@v6;
+      # without it the first `go build` in a job dies with "go: command not
+      # found", which is how v0.8.88 published nothing on either host.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Build the release binaries
         env:
@@ -319,6 +337,15 @@ jobs:
           ref: ${{ steps.tag.outputs.tag }}
           fetch-depth: 0
           fetch-tags: true
+
+      # The runner image carries no Go, so every job that compiles has to put
+      # one on PATH itself. pipeline.yaml already does this with setup-go@v6;
+      # without it the first `go build` in a job dies with "go: command not
+      # found", which is how v0.8.88 published nothing on either host.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Build the release binaries
         env:
