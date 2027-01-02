@@ -217,6 +217,47 @@ func num(v any) (string, error) {
 	return "", fmt.Errorf("num: unsupported type %T", v)
 }
 
+// abbrevCount is the avatar-circle variant of num: the sidebar monogram is a
+// fixed 36px circle, so the comma-grouped form stops fitting once a count
+// reaches six digits. Below 100,000 it is identical to num; at six digits it
+// abbreviates to thousands (100k–999k); at seven and beyond it switches to
+// millions with one decimal (1.2M), dropping the decimal on whole millions
+// (2M). The full comma-grouped count still renders in the row's sr-only label
+// for assistive tech, so nothing is lost — only the visual is condensed.
+func abbrevCount(v any) (string, error) {
+	var u uint64
+	switch t := v.(type) {
+	case int:
+		u = uint64(max64(int64(t), 0))
+	case int64:
+		u = uint64(max64(t, 0))
+	case uint64:
+		u = t
+	default:
+		return "", fmt.Errorf("abbrevCount: unsupported type %T", v)
+	}
+	switch {
+	case u >= 1_000_000:
+		if u%1_000_000 == 0 {
+			return fmt.Sprintf("%dM", u/1_000_000), nil
+		}
+		return fmt.Sprintf("%.1fM", float64(u)/1e6), nil
+	case u >= 100_000:
+		return fmt.Sprintf("%dk", u/1000), nil
+	default:
+		return commaUint(u), nil
+	}
+}
+
+// max64 returns the larger of a and b (counts are never negative, but the
+// guard keeps a defensive int/int64 from wrapping in uint64 space).
+func max64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 // domainOf is a thin wrapper so templates can group links by domain.
 func domainOf(rawurl string) string { return signal.Domain(rawurl) }
 

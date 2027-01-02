@@ -43,7 +43,9 @@ func TestSidebarConversationCountAndDate(t *testing.T) {
 	}
 	body := get(t, srv, "/").Body.String()
 
-	countRe := regexp.MustCompile(`class="avatar-mono avatar-count[^"]*"[^>]*aria-hidden="true">\s*([0-9,]+)`)
+	// The circle text is abbrevCount's output: comma-grouped below 100k, then
+	// NNNk / X.YM. Capture the optional k/M suffix and the decimal point too.
+	countRe := regexp.MustCompile(`class="avatar-mono avatar-count[^"]*"[^>]*aria-hidden="true">\s*([0-9][0-9,.]*[kM]?)`)
 	matches := countRe.FindAllStringSubmatch(body, -1)
 	if len(matches) == 0 {
 		t.Fatal("sidebar rows do not render the message count in the avatar circle")
@@ -53,9 +55,9 @@ func TestSidebarConversationCountAndDate(t *testing.T) {
 		rendered[m[1]] = true
 	}
 	for _, c := range convs {
-		wantCount, err := num(c.MessageCount)
+		wantCount, err := abbrevCount(c.MessageCount)
 		if err != nil {
-			t.Fatalf("num(%d): %v", c.MessageCount, err)
+			t.Fatalf("abbrevCount(%d): %v", c.MessageCount, err)
 		}
 		if !rendered[wantCount] {
 			t.Errorf("sidebar missing avatar count %q for %q", wantCount, c.Name)

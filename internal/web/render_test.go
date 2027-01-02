@@ -384,3 +384,44 @@ func TestNum(t *testing.T) {
 		t.Error("num(float64) should error, got nil")
 	}
 }
+
+// TestAbbrevCount checks the avatar-circle formatter: comma-grouped below
+// 100k (identical to num), NNNk at six digits, X.YM (or XMY on the whole
+// million) above, across the integer kinds templates pass.
+func TestAbbrevCount(t *testing.T) {
+	cases := []struct {
+		in   any
+		want string
+	}{
+		{int(0), "0"},
+		{int(999), "999"},
+		{int(1000), "1,000"},
+		{int(99999), "99,999"},
+		{int(100000), "100k"},
+		{int(123456), "123k"},
+		{int(999999), "999k"},
+		{int(1000000), "1M"},
+		{int(1500000), "1.5M"},
+		{int(1234567), "1.2M"},
+		{int(2000000), "2M"},
+		{int64(299750), "299k"},
+		{uint64(1234567), "1.2M"},
+		{uint64(math.MaxUint64), "18446744073709.6M"},
+	}
+	for _, tc := range cases {
+		got, err := abbrevCount(tc.in)
+		if err != nil {
+			t.Errorf("abbrevCount(%v): unexpected error %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("abbrevCount(%v) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if _, err := abbrevCount("2378"); err == nil {
+		t.Error("abbrevCount(string) should error, got nil")
+	}
+	if _, err := abbrevCount(3.14); err == nil {
+		t.Error("abbrevCount(float64) should error, got nil")
+	}
+}

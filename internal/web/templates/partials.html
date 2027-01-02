@@ -256,7 +256,9 @@
                  count gets its own sr-only label), and so does the presence dot
                  whose source gets a hover-free sr-only label (#79). */}}
             <span class="avatar-mono avatar-count{{if ge .Conv.MessageCount 10000}} avatar-count-xl{{else if ge .Conv.MessageCount 1000}} avatar-count-lg{{end}} {{avatarColor .Conv.Name}}" aria-hidden="true">
-              {{num .Conv.MessageCount}}
+              {{/* abbrevCount condenses 100k+ so the fixed circle never overflows;
+                 the full comma-grouped count stays in the sr-only label below. */}}
+              {{abbrevCount .Conv.MessageCount}}
               <span class="presence-dot {{sourceSlug .Conv.Source}}" title="{{humanSource .Conv.Source}}"></span>
             </span>
             <span class="sr-only">{{num .Conv.MessageCount}} messages</span>
