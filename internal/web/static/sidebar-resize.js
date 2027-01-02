@@ -50,6 +50,9 @@
       handle.classList.add("dragging");
       handle.setPointerCapture(event.pointerId);
       event.preventDefault();
+      // preventDefault also suppresses the click-focus; restore it so a
+      // mouse-drag leaves the handle focused and arrow keys flow next.
+      handle.focus();
     });
     handle.addEventListener("pointermove", function (event) {
       if (!dragging) return;
@@ -71,7 +74,7 @@
     handle.addEventListener("lostpointercapture", finish);
     handle.addEventListener("keydown", function (event) {
       var range = bounds();
-      if (event.key === "ArrowLeft") preferred = Math.max(range.min, preferred - 16);
+      if (event.key === "ArrowLeft") preferred = Math.max(range.min, Math.min(range.max, preferred - 16));
       else if (event.key === "ArrowRight") preferred = Math.min(range.max, preferred + 16);
       else if (event.key === "Home") preferred = range.min;
       else if (event.key === "End") preferred = range.max;

@@ -463,6 +463,11 @@ body {
   .app-shell .app-sidebar {
     position: relative;
     width: var(--msgbrowse-sidebar-width, 20rem);
+    /* Override daisyUI's drawer-side transition (translate .3s + width .2s):
+       an animated width makes the drag lag the pointer, every window-resize
+       event re-target a 200ms animation, and a saved width slides out from
+       the 20rem default on load. Keep only the translate drawer slide. */
+    transition: translate .3s ease-out;
   }
   .sidebar-resize-handle {
     display: block;
